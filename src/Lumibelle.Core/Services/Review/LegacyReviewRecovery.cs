@@ -253,17 +253,42 @@ public sealed class LegacyReviewRecovery(ReviewPlanStore store, IShotStore shots
 /// <summary>Retries upgrade recovery after transient store failures or a project-format upgrade.</summary>
 public sealed class LegacyReviewRecoveryWorker(LegacyReviewRecovery recovery, IProjectStore projects, ILogger<LegacyReviewRecoveryWorker> logger) : BackgroundService
 {
+    internal TimeSpan RetryInterval { get; init; } = TimeSpan.FromSeconds(30);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var completed = new HashSet<Guid>();
         while (!stoppingToken.IsCancellationRequested)
         {
-            foreach (var project in (await projects.ListAsync(stoppingToken)).Projects.Where(p => !completed.Contains(p.Id)))
-            {
-                try { await recovery.RetireAsync(project.Id, stoppingToken); completed.Add(project.Id); }
-                catch (Exception e) when (e is WorkspaceStoreException or IOException) { logger.LogWarning(e, "Legacy review recovery for {Project} will be retried.", project.Id); }
-            }
-            await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+            await RecoverPendingAsync(completed, stoppingToken);
+            await Task.Delay(RetryInterval, stoppingToken);
         }
     }
+
+    private async Task RecoverPendingAsync(HashSet<Guid> completed, CancellationToken ct)
+    {
+        ProjectLibrary library;
+        try { library = await projects.ListAsync(ct); }
+        catch (Exception e) when (IsStorageError(e))
+        {
+            logger.LogWarning(e, "Could not list projects for legacy review recovery. Will retry.");
+            return;
+        }
+
+        foreach (var project in library.Projects)
+        {
+            if (completed.Contains(project.Id)) continue;
+            try
+            {
+                await recovery.RetireAsync(project.Id, ct);
+                completed.Add(project.Id);
+            }
+            catch (Exception e) when (IsStorageError(e))
+            {
+                logger.LogWarning(e, "Legacy review recovery for {Project} will be retried.", project.Id);
+            }
+        }
+    }
+
+    private static bool IsStorageError(Exception e) => e is WorkspaceStoreException or ProjectStoreException or IOException;
 }
