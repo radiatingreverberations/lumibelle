@@ -93,7 +93,7 @@ public static partial class PromptComposer
             {
                 var name = SectionName(field.Name);
                 if (!ProductionPolicy.Sections.Contains(name)) { notes.Add($"Ignored an unexpected response field, {field.Name}."); continue; }
-                if (name != BackgroundScoreHeading && fields.ContainsKey(name)) notes.Add($"The response repeated {name}; its last value is used.");
+                if (fields.ContainsKey(name)) notes.Add($"The response repeated {name}; its last value is used.");
                 fields[name] = field.Value;
             }
         var rendered = new List<string>();
@@ -104,10 +104,10 @@ public static partial class PromptComposer
             var value = fields.GetValueOrDefault(name);
             if (name == "detailed_description") { rendered.Add(name + ":\n" + RenderActionPassages(value, shot, notes)); continue; }
             var body = Text(value)?.Trim();
-            if (name == BackgroundScoreHeading && string.IsNullOrWhiteSpace(body)) continue;
-            if (name == "overall_soundscape" && string.IsNullOrWhiteSpace(body) && !string.IsNullOrWhiteSpace(shot.Atmosphere))
+            if (string.IsNullOrWhiteSpace(body) && name is "overall_soundscape" or "non_diegetic_music" &&
+                (name == "overall_soundscape" ? shot.Atmosphere : shot.Music) is { Length: > 0 } direction && !string.IsNullOrWhiteSpace(direction))
             {
-                body = shot.Atmosphere.Trim(); notes.Add($"The response left out {name}, so the shot's own sound direction was used.");
+                body = direction.Trim(); notes.Add($"The response left out {name}, so the shot's own sound direction was used.");
             }
             if (name is "subject_definitions" or "retention_analysis")
             {
@@ -119,7 +119,7 @@ public static partial class PromptComposer
             if (string.IsNullOrWhiteSpace(body)) { notes.Add($"The response left out {name}. Add it if this shot needs it."); continue; }
             rendered.Add(name + ":\n" + body);
         }
-        if (!fields.Any(field => field.Key != BackgroundScoreHeading && !string.IsNullOrWhiteSpace(Text(field.Value))))
+        if (!fields.Values.Any(v => !string.IsNullOrWhiteSpace(Text(v))))
             throw new WorkspaceStoreException("The response has no usable prompt sections. Inspect it and retry; the accepted prompt is unchanged.");
         if (addedAudio.Count > 0) notes.Add(AddedAudioNote(addedAudio));
         var usage = Field(root, "referenceUsage") is { } explanation ? Text(explanation)?.Trim() ?? "" : "";

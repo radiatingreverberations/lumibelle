@@ -14,57 +14,15 @@ public sealed partial class ShotTests
     private static string SoundResponse(string prompt) => JsonSerializer.Serialize(new PromptCompositionResult(prompt, "Keep the selected visual references."), AtomicJsonFile.Options);
 
     [Theory]
-    [InlineData("Riley (S1) says\n<d>[English] Hello.</d>")]
-    [InlineData("\nStrings swell. Riley (S1) says <d>[English] Hello.</d>")]
-    [InlineData("Mira (S1) says <d>[en] Ready?</d> Lee (S2) says <d>[en] Yes.</d>")]
-    [InlineData("Strings. <d>[English] Read this:\noverall_soundscape: rain.</d>\nBrass.")]
-    [InlineData("Riley (S1) says <d>[English] Hello.")]
-    [InlineData("\nStrings.\n\n## Camera\nSlow push-in.")]
-    [InlineData("Strings.\r\nCamera direction: Slow push-in.")]
-    [InlineData("Strings.\n\nCamera (close-up): Slow push-in.")]
-    [InlineData("Strings.\n\nSlow push-in.")]
-    [InlineData("Soft strings. The camera pushes in as a door slams.")]
-    [InlineData("end of label.", "Mira says <d>[English] Read this:")]
-    public void AmbiguousScoreLeavesTheWholeDraftForReview(string mixed, string summary = "Rain.")
-    {
-        var request = SoundRequest(Ready());
-        var prompt = $"summary:\n{summary}\n\nnon_diegetic_music: {mixed}";
-        var raw = SoundResponse(prompt);
-
-        var parsed = PromptComposer.Parse(raw, request);
-        var recovered = PromptComposer.RecoverResponse(raw, request).Result;
-
-        Assert.Equal(prompt, parsed.Prompt);
-        Assert.Contains(parsed.Notes, note => note.Contains("non_diegetic_music") && note.Contains("unchanged"));
-        Assert.Equal(parsed.Prompt, recovered.Prompt);
-        Assert.Equal(parsed.Notes, recovered.Notes);
-    }
-
-    [Fact]
-    public void ScoreNormalizationRemovesDuplicateSectionsAndPreservesSpokenText()
-    {
-        var shot = Ready();
-        var prompt = "detailed_description:\nMira says <d>[English] Copy this label exactly:\nnon_diegetic_music: end of label.</d>\n\n" +
-            "### **Non-Diegetic Music:** An orchestra swells.\n\n" +
-            "overall_soundscape:\nThe radio crackles in the corner.\n\nnon_diegetic_music:\nA choir answers.";
-        var parsed = PromptComposer.Parse(SoundResponse(prompt), SoundRequest(shot));
-        Assert.Contains("non_diegetic_music: end of label.</d>", parsed.Prompt);
-        Assert.Contains("overall_soundscape:\nThe radio crackles in the corner.", parsed.Prompt);
-        Assert.DoesNotContain("An orchestra swells.", parsed.Prompt);
-        Assert.DoesNotContain("A choir answers.", parsed.Prompt);
-        Assert.EndsWith("non_diegetic_music:\nNo non-diegetic music.", parsed.Prompt);
-    }
-
-    [Theory]
     [InlineData("")] [InlineData(" ")] [InlineData("\n")]
     public void BlankNeedsInputDoesNotStopACompleteComposition(string blank)
     {
-        var shot = Ready(); shot.Atmosphere = "Typing."; shot.Music = "No non-diegetic music.";
+        var shot = Ready(); shot.Atmosphere = "Typing."; shot.Music = "None.";
         var prompt = H3Policy.Compile(shot);
         var raw = JsonSerializer.Serialize(new { prompt, referenceUsage = "Uses <Picture 1> for the room.", needsInput = blank }, AtomicJsonFile.Options);
         // A stray blank field is not a clarification request; the complete prompt stays usable.
         var parsed = PromptComposer.Parse(raw, SoundRequest(shot));
-        Assert.Equal(prompt.TrimEnd(), parsed.Prompt);
+        Assert.Equal(prompt, parsed.Prompt);
         Assert.Equal("Uses <Picture 1> for the room.", parsed.ReferenceUsage);
     }
 
@@ -81,24 +39,22 @@ public sealed partial class ShotTests
     [InlineData(1)] [InlineData(2)]
     public void MissingFinalSoundSectionsCanBeRestoredWithoutRewritingTheVisualPrompt(int missing)
     {
-        var shot = Ready(); shot.Atmosphere = "Awkward silence punctuated by typing and a regrettable sip."; shot.Music = "A choir swells on the reveal.";
+        var shot = Ready(); shot.Atmosphere = "Awkward silence punctuated by typing and a regrettable sip."; shot.Music = "None.";
         var request = SoundRequest(shot); var full = H3Policy.Compile(shot);
         var partial = full[..full.IndexOf(missing == 2 ? "overall_soundscape:" : "non_diegetic_music:", StringComparison.Ordinal)].TrimEnd();
         var raw = SoundResponse(partial);
         var parsed = PromptComposer.Parse(raw, request);
-        Assert.Equal(partial + "\n\nnon_diegetic_music:\nNo non-diegetic music.", parsed.Prompt);
-        if (missing == 2) Assert.Contains("Missing H3 sections: overall_soundscape.", Assert.Single(parsed.Notes));
-        else Assert.Empty(parsed.Notes);
+        Assert.Equal(partial, parsed.Prompt);
+        Assert.Contains("Missing H3 sections:", Assert.Single(parsed.Notes));
         var recovery = PromptComposer.RecoverSoundSections(raw, request);
         Assert.Equal(missing, recovery.Sections.Count); Assert.StartsWith(partial + "\n\n", recovery.Result.Prompt);
-        Assert.Contains("non_diegetic_music:\nNo non-diegetic music.", recovery.AddedText);
+        Assert.Contains("non_diegetic_music:\nNone.", recovery.AddedText);
         if (missing == 2) Assert.Contains(shot.Atmosphere, recovery.AddedText);
         ProductionPolicy.ValidatePrompt(recovery.Result.Prompt, shot);
         Assert.Equal("Keep the selected visual references.", recovery.Result.ReferenceUsage);
         var messages = PromptComposer.BuildMessages(request, []);
         Assert.Contains("even when there is no dialogue", messages[0].Text);
-        Assert.Contains("editorialMusicCue is for editing after generation", messages[0].Text);
-        Assert.Contains("music audible to the characters in overall_soundscape", messages[0].Text);
+        Assert.Contains("Use shot.Atmosphere for the soundscape.", messages[0].Text);
         Assert.DoesNotContain("left out to keep this request small", messages[0].Text);
         // Reduced script context tells the composer not to invent the scene or neighbouring shots it did not receive.
         var reduced = PromptComposer.BuildMessages(request with { SceneContext = "", NearbyShots = [], ReducedScriptContext = true }, []);
@@ -126,7 +82,7 @@ public sealed partial class ShotTests
             "dialogue" => partial + "\nMira (S1) says <d>[English] New dialogue.</d>",
             "already complete" => full,
             _ => partial };
-        if (issue == "empty sound") shot.Atmosphere = "";
+        if (issue == "empty sound") shot.Music = "";
         Assert.Throws<WorkspaceStoreException>(() => PromptComposer.RecoverSoundSections(SoundResponse(partial), SoundRequest(shot)));
     }
 
@@ -170,9 +126,7 @@ public sealed partial class ShotTests
             var parsed = PromptComposer.RecoverResponse(result.Raw, request);
             Assert.Equal(parsed.Result.Prompt, recovered.Prompt);
             Assert.Equal(parsed.Result.ReferenceUsage, recovered.ReferenceUsage);
-            var beforeMusic = numberWords ? response[..response.IndexOf("non_diegetic_music:", StringComparison.Ordinal)] : response + "\n\n";
-            Assert.Equal(beforeMusic + "non_diegetic_music:\nNo non-diegetic music.", recovered.Prompt);
-            Assert.Empty(parsed.Sections); Assert.Empty(parsed.AddedText);
+            Assert.Equal(response, recovered.Prompt); Assert.Empty(parsed.Sections); Assert.Empty(parsed.AddedText);
             Assert.Null(recovered.Accepted); Assert.Null(recovered.ReviewJobId); Assert.Empty(recovered.History);
             await Assert.ThrowsAsync<WorkspaceConflictException>(() => store.RecoverResponseAsync(f.Project.Id, job.Id, c.Version, _ct));
             Assert.Equal(recovered.Prompt, (await store.LoadAsync(f.Project.Id, _ct)).Compositions[0].Prompt);

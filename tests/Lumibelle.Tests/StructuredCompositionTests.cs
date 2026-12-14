@@ -188,6 +188,7 @@ public sealed partial class ShotTests
         Assert.DoesNotContain("Define every selected Audio input", messages[0].Text);
         Assert.DoesNotContain("supplied voice slots", messages[0].Text);
         Assert.Contains("overall_soundscape", messages[0].Text); Assert.Contains("non_diegetic_music", messages[0].Text);
+        Assert.Contains("Do not add background music. Write 'No non-diegetic music.' in non_diegetic_music.", messages[0].Text);
         using var data = JsonDocument.Parse(messages[1].Contents.OfType<TextContent>().First().Text);
         Assert.Empty(data.RootElement.GetProperty("characterVoices").EnumerateArray());
     }
@@ -270,9 +271,9 @@ public sealed partial class ShotTests
     [Fact]
     public void LegacyCompositionRepliesAndClarificationRequestsStillWork()
     {
-        var shot = Ready() with { Music = "No non-diegetic music." }; var legacy = H3Policy.Compile(shot);
+        var shot = Ready(); var legacy = H3Policy.Compile(shot);
         var raw = JsonSerializer.Serialize(new { prompt = legacy, referenceUsage = "No references." });
-        Assert.Equal(legacy.TrimEnd(), PromptComposer.Parse("```json\n" + raw + "\n```", SoundRequest(shot)).Prompt);
+        Assert.Equal(legacy, PromptComposer.Parse("```json\n" + raw + "\n```", SoundRequest(shot)).Prompt);
         var error = Assert.Throws<WorkspaceStoreException>(() => PromptComposer.Parse("{\"needsInput\":\"Choose the intended reference.\"}", SoundRequest(shot)));
         Assert.Contains("Choose the intended reference", error.Message);
     }

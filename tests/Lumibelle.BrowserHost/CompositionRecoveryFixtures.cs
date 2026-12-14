@@ -44,8 +44,7 @@ public static class CompositionRecoveryFixtures
                 await production.SaveAsync(id, c, c.Version);
             }
             finally { await queue.SetPausedAsync(AiBackend.OpenRouter, false); }
-            // Apply saves the draft shown for review, including the composition defaults.
-            return Results.Ok(new { request.Id, response.Read<PromptCompositionResult>()!.Prompt });
+            return Results.Ok(new { request.Id, proposed.Prompt });
         });
         // A composition that is still receiving text: the provider stays paused so the job keeps waiting.
         app.MapPost("/fixtures/{id:guid}/streaming-composition", async (Guid id, IProductionStore production, AiTextJobCapture capture, IAiJobStore store, AiJobCoordinator queue) =>

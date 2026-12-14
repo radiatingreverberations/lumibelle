@@ -63,18 +63,15 @@ public sealed partial class ShotTests
         var c = (await store.InitializeAsync(f.Project.Id, _ct)).Compositions[0];
         var full = H3Policy.Compile(source);
         var prompt = kind switch {
-            "dialogue" => full.Replace("\nnon_diegetic_music:", "\nRiley says <d>Some extra words without a language label</d>\n\nnon_diegetic_music:"),
-            "reference" => full.Replace("\nnon_diegetic_music:", "\nUse <Picture 42> for the room.\n\nnon_diegetic_music:"),
+            "dialogue" => full + "\nRiley says <d>Some extra words without a language label</d>",
+            "reference" => full + "\nUse <Picture 42> for the room.",
             "sections" => full.Replace("summary:", "my description:"),
             _ => "A quiet morning in the office. She enters, smiles, and says hello.\nKeep the camera still." };
         Assert.NotNull(ProductionPolicy.PromptWarning(prompt, source));
         var parsed = PromptComposer.Parse(SoundResponse(prompt), SoundRequest(source));
-        var heading = prompt.IndexOf("non_diegetic_music:", StringComparison.Ordinal);
-        var body = heading < 0 ? prompt + "\n\n" : prompt[..heading];
-        Assert.Equal(body + "non_diegetic_music:\nNo non-diegetic music.", parsed.Prompt);
-        Assert.NotEmpty(parsed.Notes);
+        Assert.Equal(prompt, parsed.Prompt); Assert.NotEmpty(parsed.Notes);
         var recovered = PromptComposer.RecoverResponse(SoundResponse(prompt), SoundRequest(source));
-        Assert.Equal(parsed.Prompt, recovered.Result.Prompt); Assert.Empty(recovered.AddedText);
+        Assert.Equal(prompt, recovered.Result.Prompt); Assert.Empty(recovered.AddedText);
 
         var failed = await jobs.EnqueueAsync(AiJobSubmission.Create(Guid.NewGuid(), AiJobKind.PromptComposition,
             AiBackend.OpenRouter, new(f.Project.Id, ShotId: source.Id, CompositionId: c.Id), "Project", "Compose",
