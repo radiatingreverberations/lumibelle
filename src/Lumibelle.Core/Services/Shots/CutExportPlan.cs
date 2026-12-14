@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using lumibelle.Models;
 using lumibelle.Services.Story;
 
 namespace lumibelle.Services.Shots;
@@ -8,6 +9,10 @@ public sealed record CutExportSegment(string Source, int StartFrame, int EndFram
 {
     public double Start => StartFrame / Fps;
     public double Duration => (EndFrameExclusive - StartFrame) / Fps;
+    internal IReadOnlyList<ShotDialogue> Dialogue { get; init; } = [];
+    internal int ClipNumber { get; init; }
+    internal long RenderedFrames(double fps) => Math.Max(1, checked((long)Math.Round(Duration * fps, MidpointRounding.AwayFromZero)));
+    internal string TrimmedAudio => $"asetpts=PTS-STARTPTS,atrim=start={CutExportPlan.N(Start)}:end={CutExportPlan.N(Start + Duration)},asetpts=PTS-STARTPTS";
 }
 
 // Pure command construction: test the media contract without starting a process.
@@ -16,7 +21,10 @@ public sealed record CutExportPlan(IReadOnlyList<string> Arguments, long Frames,
     public double Duration => Frames / Fps;
 
     public static CutExportPlan Create(IReadOnlyList<CutExportSegment> segments,
-        IReadOnlyDictionary<string, VideoFileInfo> sources, string target)
+        IReadOnlyDictionary<string, VideoFileInfo> sources, string target) => Create(segments, sources, target, null);
+
+    internal static CutExportPlan Create(IReadOnlyList<CutExportSegment> segments,
+        IReadOnlyDictionary<string, VideoFileInfo> sources, string target, CutSubtitleTrack? subtitles)
     {
         const int WindowsCommandLineCharacters = 32767;
         if (segments.Count == 0)
@@ -40,7 +48,7 @@ public sealed record CutExportPlan(IReadOnlyList<string> Arguments, long Frames,
         for (var i = 0; i < segments.Count; i++)
         {
             var segment = segments[i];
-            var frames = Math.Max(1, checked((long)Math.Round(segment.Duration * fps, MidpointRounding.AwayFromZero)));
+            var frames = segment.RenderedFrames(fps);
             totalFrames = checked(totalFrames + frames);
             var duration = frames / fps;
             filter.Append($"[{i}:v:0]trim=start_frame={segment.StartFrame}:end_frame={segment.EndFrameExclusive}," +
@@ -51,8 +59,7 @@ public sealed record CutExportPlan(IReadOnlyList<string> Arguments, long Frames,
             if (!hasAudio) continue;
             if (sources[segment.Source].HasAudio)
             {
-                filter.Append($"[{i}:a:0]asetpts=PTS-STARTPTS,atrim=start={N(segment.Start)}:end={N(segment.Start + segment.Duration)}," +
-                    "asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0," +
+                filter.Append($"[{i}:a:0]{segment.TrimmedAudio},aresample=48000:async=1:first_pts=0," +
                     "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,apad,");
             }
             else filter.Append("anullsrc=r=48000:cl=stereo,");
@@ -63,11 +70,15 @@ public sealed record CutExportPlan(IReadOnlyList<string> Arguments, long Frames,
             filter.Append($"[v{i}]");
             if (hasAudio) filter.Append($"[a{i}]");
         }
-        filter.Append($"concat=n={segments.Count}:v=1:a={(hasAudio ? 1 : 0)}[outv]");
+        var burnIn = subtitles?.Options.Mode == CutSubtitleMode.BurnedIn;
+        var selectable = subtitles?.Options.Mode == CutSubtitleMode.Selectable;
+        filter.Append($"concat=n={segments.Count}:v=1:a={(hasAudio ? 1 : 0)}{(burnIn ? "[joinedv]" : "[outv]")}");
         if (hasAudio) filter.Append("[outa]");
+        if (burnIn) filter.Append($";[joinedv]{subtitles!.BurnInFilter}[outv]");
 
         var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_complex_threads", "1" };
         foreach (var segment in segments) args.AddRange(["-i", segment.Source]);
+        if (selectable) args.AddRange(["-i", subtitles!.File]);
         var filterText = filter.ToString();
         // ProcessStartInfo still uses Windows' command-line length limit even when the
         // path is not shell-quoted. Long cuts move the graph to a UTF-8 filter script.
@@ -76,6 +87,9 @@ public sealed record CutExportPlan(IReadOnlyList<string> Arguments, long Frames,
         args.AddRange(["-map", "[outv]"]);
         if (hasAudio) args.AddRange(["-map", "[outa]", "-c:a", "aac", "-b:a", "192k"]);
         else args.Add("-an");
+        if (selectable)
+            args.AddRange(["-map", $"{segments.Count}:s:0", "-c:s", "mov_text", "-metadata:s:s:0", $"language={subtitles!.Language}",
+                "-disposition:s:0", "default"]);
         args.AddRange(["-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p",
             "-r", N(fps), "-fps_mode", "cfr", "-t", N(totalFrames / fps), "-map_metadata", "-1", "-movflags", "+faststart", target]);
         return new(args, totalFrames, fps, hasAudio, filterText);
@@ -87,5 +101,5 @@ public sealed record CutExportPlan(IReadOnlyList<string> Arguments, long Frames,
     public const string LegacyFilterScriptOption = "-filter_complex_script";
     internal static bool RejectsFilterScriptOption(string error) => error.Contains("Unrecognized option '/filter_complex'", StringComparison.Ordinal);
 
-    private static string N(double value) => value.ToString("0.########", CultureInfo.InvariantCulture);
+    internal static string N(double value) => value.ToString("0.########", CultureInfo.InvariantCulture);
 }

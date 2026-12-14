@@ -70,6 +70,26 @@ public sealed class CutExportMediaTests : IDisposable
     }
 
     [Fact(Skip = OptIn, SkipUnless = nameof(MediaTestsEnabled))]
+    public async Task ScriptedDialogueCanBeExportedWithoutAnAudioTimingModel()
+    {
+        var silent = await Fixture("blue");
+        var output = Path.Combine(_directory, "scripted.mp4");
+        var models = Path.Combine(_directory, "unused-models");
+        var segment = new CutExportSegment(silent, 0, 24, 24)
+        {
+            ClipNumber = 3,
+            Dialogue = [new ShotDialogue { Text = "No?" }]
+        };
+        var result = await _media.ExportCutAsync([segment], output, _settings,
+            new(CutSubtitleMode.Selectable), models, _timeout.Token);
+
+        Assert.Equal(1, result.CueCount);
+        Assert.Contains("estimated subtitle timing in clip 3", result.Notice);
+        Assert.False(Directory.Exists(models));
+        await AssertVideo(output, frames: 24, duration: 1, audio: false);
+    }
+
+    [Fact(Skip = OptIn, SkipUnless = nameof(MediaTestsEnabled))]
     public async Task SilentExportHasAnExactDurationAndOneFrameTrimUsesAnExclusiveEnd()
     {
         var silent = await Fixture("blue");
