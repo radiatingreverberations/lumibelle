@@ -23,6 +23,7 @@ public sealed partial class ShotTests
     [InlineData("Strings.\r\nCamera direction: Slow push-in.")]
     [InlineData("Strings.\n\nCamera (close-up): Slow push-in.")]
     [InlineData("Strings.\n\nSlow push-in.")]
+    [InlineData("Soft strings. The camera pushes in as a door slams.")]
     [InlineData("end of label.", "Mira says <d>[English] Read this:")]
     public void AmbiguousScoreLeavesTheWholeDraftForReview(string mixed, string summary = "Rain.")
     {

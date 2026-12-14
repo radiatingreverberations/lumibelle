@@ -49,11 +49,10 @@ public static partial class PromptComposer
             if (heading.Groups["unpaired"].Success) return ForReview();
             if (!heading.Groups["score"].Success) continue;
 
-            // Replace only an isolated cue. Never try to parse extra lines or markup as music.
+            // Only replace a single plain sentence. Leave extra directions and markup for review.
             var end = i + 1 < sections.Length ? sections[i + 1].Index : prompt.Length;
-            var cue = prompt[(heading.Index + heading.Length)..end].Trim();
-            if (cue.IndexOfAny(['\r', '\n', '<', ':']) >= 0 || cue.StartsWith('#') || cue.StartsWith("**", StringComparison.Ordinal))
-                return ForReview();
+            var cue = prompt[(heading.Index + heading.Length)..end].Trim().TrimEnd('.', '!', '?');
+            if (cue.IndexOfAny(['\r', '\n', '.', '!', '?', ':', ';', '<', '#', '*']) >= 0) return ForReview();
             body.Append(prompt, start, heading.Index - start);
             start = end;
         }
