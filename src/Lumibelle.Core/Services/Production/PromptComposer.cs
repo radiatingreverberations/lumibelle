@@ -33,9 +33,21 @@ public static partial class PromptComposer
         return name == BackgroundScoreHeading ? $"(?<score>{label})" : label;
     }
 
-    private static string WithoutBackgroundScore(string prompt)
+    private static Regex SpeakerAttribution(Shot shot)
+    {
+        // Match backwards from <d>. Prefer the full authored name (including e.g. "JAN (V.O.)").
+        // A draft can also use a subject tag or a name absent from the saved dialogue.
+        var labels = SpeakerNames(shot).Where(name => name.Length > 0).OrderByDescending(name => name.Length).Select(Regex.Escape)
+            .Append(@"<Subject \d+>").Append(@"[\w'’-]+");
+        // Stop at the nearest speaker number, allowing delivery notes between it and the speech.
+        return new($@"(?:(?<![\w'’-])(?:{string.Join("|", labels)})[ \t]*)?\(S\d+\)[^\r\n<>.!?]*?\z",
+            RegexOptions.RightToLeft | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    private static string WithoutBackgroundScore(string prompt, Shot shot)
     {
         var body = new StringBuilder(prompt.Length);
+        Regex? attribution = null;
         var start = 0;
         var inScore = false;
         foreach (Match token in DialogueOrHeading.Matches(prompt))
@@ -43,13 +55,9 @@ public static partial class PromptComposer
             if (token.Groups["speech"].Success)
             {
                 if (!inScore) continue;
-                // Keep a speaker label on its own line. Never copy back an earlier dialogue block.
-                var before = prompt.AsSpan(start, token.Index - start);
-                var lineBreak = before.LastIndexOf('\n');
-                var prefix = before[(lineBreak + 1)..];
-                if (lineBreak >= 0 && Regex.IsMatch(prefix, @"\(S\d+\)[^<>]*$", RegexOptions.IgnoreCase))
-                    body.Append(prefix);
-                body.Append(token.Value).Append('\n');
+                attribution ??= SpeakerAttribution(shot);
+                var speaker = attribution.Match(prompt[start..token.Index]);
+                body.Append(speaker.Value).Append(token.Value).Append('\n');
                 start = token.Index + token.Length;
                 continue;
             }
@@ -346,7 +354,7 @@ public static partial class PromptComposer
     {
         var result = ReadResponse(raw, request);
         ProductionPolicy.ValidateGenerationPrompt(result.Prompt);
-        var body = WithoutBackgroundScore(result.Prompt);
+        var body = WithoutBackgroundScore(result.Prompt, request.Shot);
         ProductionPolicy.ValidateGenerationPrompt(body);
         var separator = body.EndsWith('\n') ? "\n" : "\n\n";
         if (body.EndsWith("\n\n", StringComparison.Ordinal) || body.EndsWith("\n\r\n", StringComparison.Ordinal)) separator = "";

@@ -44,6 +44,37 @@ public sealed partial class ShotTests
             parsed.Prompt);
     }
 
+    [Theory]
+    [InlineData("\nStrings swell. ", "says")]
+    [InlineData(" ", "says")]
+    [InlineData("\n", "(quietly) says")]
+    public void ScoreRemovalKeepsOnlyTheSpeakerAndSpeechAfterMusicHeading(string beforeSpeaker, string delivery)
+    {
+        var spoken = $"Riley (S1) {delivery} <d>[English] Hello.</d>";
+        var raw = SoundResponse($"summary:\nRain.\n\nnon_diegetic_music:{beforeSpeaker}{spoken}");
+        var request = SoundRequest(Ready());
+
+        var parsed = PromptComposer.Parse(raw, request);
+
+        Assert.Equal($"summary:\nRain.\n\n{spoken}\n\nnon_diegetic_music:\nNo non-diegetic music.", parsed.Prompt);
+        Assert.Equal(parsed.Prompt, PromptComposer.RecoverResponse(raw, request).Result.Prompt);
+    }
+
+    [Fact]
+    public void ScoreRemovalRetainsBothAttributionsWhenSpeakersShareALine()
+    {
+        var shot = Ready() with { Dialogue = [
+            new() { Speaker = "JAN (V.O.)", Language = "English", Text = "Ready?" },
+            new() { Speaker = "Riley", Language = "English", Text = "Yes." }] };
+        const string first = "JAN (V.O.) (S1) says <d>[English] Ready?</d>";
+        const string second = "<Subject 2> (S2) says: <d>[English] Yes.</d>";
+        var raw = SoundResponse($"summary:\nRain.\n\nnon_diegetic_music: Strings swell. {first} Brass rises. {second}");
+
+        var parsed = PromptComposer.Parse(raw, SoundRequest(shot));
+
+        Assert.Equal($"summary:\nRain.\n\n{first}\n{second}\n\nnon_diegetic_music:\nNo non-diegetic music.", parsed.Prompt);
+    }
+
     [Fact]
     public void ScoreNormalizationRemovesDuplicateSectionsAndPreservesSpokenText()
     {
