@@ -124,9 +124,10 @@ test('Codex connection, text enhancement, reasoning choice, apply and image crea
   await page.screenshot({ path: 'test-results/codex-image-timing-desktop.png' });
   await review.getByRole('button', { name: 'Close image review', exact: true }).click();
   await page.reload(); await toolsTab(page, 'Prompt');
-  // Improve prompt needs a prompt before its model options can be opened.
+  // On reload the same button can briefly lead to the previous enhancement review.
   await page.locator('#image-prompt').fill('A watercolor mouse.');
-  await modelOptions(page, page.locator('.prompt-enhancement'));
+  await page.locator('.prompt-enhancement').getByRole('button', { name: 'Improve prompt', exact: true }).click();
+  await page.locator('.ai-assist-dialog').getByRole('button', { name: 'Text model options', exact: true }).click();
   await page.getByText('Reasoning', { exact: true }).click();
   await expect(page.getByLabel('Reasoning effort', { exact: true })).toHaveValue('low');
   await closeComposer(page);
