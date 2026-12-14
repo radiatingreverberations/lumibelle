@@ -1,5 +1,6 @@
 using System;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using lumibelle.Models;
@@ -21,12 +22,45 @@ public static partial class PromptComposer
 
     private const string HeadingStart = @"^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?";
     private const string HeadingEnd = @"(?:\*\*)?[ \t]*:";
-    // A heading-like line inside dialogue is still spoken text.
-    private static readonly Regex BackgroundScoreSections = new(
-        $@"<d>(?:(?!<d>).)*?</d>|(?<score>{HeadingStart}{HeadingLabel(BackgroundScoreHeading)}{HeadingEnd}.*?(?={HeadingStart}(?:{string.Join("|", ProductionPolicy.Sections.Select(HeadingLabel))}){HeadingEnd}|\z))",
+    // Match whole dialogue blocks before looking for section headings, even inside a score section.
+    private static readonly Regex DialogueOrHeading = new(
+        $@"(?<speech><d>(?:(?!<d>).)*?</d>)|{HeadingStart}(?:{string.Join("|", ProductionPolicy.Sections.Select(HeadingLabel))}){HeadingEnd}",
         RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private static string HeadingLabel(string name) => name.Replace("_", "[ _-]*", StringComparison.Ordinal);
+    private static string HeadingLabel(string name)
+    {
+        var label = name.Replace("_", "[ _-]*", StringComparison.Ordinal);
+        return name == BackgroundScoreHeading ? $"(?<score>{label})" : label;
+    }
+
+    private static string WithoutBackgroundScore(string prompt)
+    {
+        var body = new StringBuilder(prompt.Length);
+        var start = 0;
+        var inScore = false;
+        foreach (Match token in DialogueOrHeading.Matches(prompt))
+        {
+            if (token.Groups["speech"].Success)
+            {
+                if (!inScore) continue;
+                // Keep a speaker label on its own line. Never copy back an earlier dialogue block.
+                var before = prompt.AsSpan(start, token.Index - start);
+                var lineBreak = before.LastIndexOf('\n');
+                var prefix = before[(lineBreak + 1)..];
+                if (lineBreak >= 0 && Regex.IsMatch(prefix, @"\(S\d+\)[^<>]*$", RegexOptions.IgnoreCase))
+                    body.Append(prefix);
+                body.Append(token.Value).Append('\n');
+                start = token.Index + token.Length;
+                continue;
+            }
+
+            if (!inScore) body.Append(prompt, start, token.Index - start);
+            start = token.Index;
+            inScore = token.Groups["score"].Success;
+        }
+        if (!inScore) body.Append(prompt, start, prompt.Length - start);
+        return body.ToString();
+    }
 
     // Task data is read by the model, not by people: indentation only costs prompt tokens. Nulls stay, since some
     // carry meaning (a video without an Audio input).
@@ -312,7 +346,7 @@ public static partial class PromptComposer
     {
         var result = ReadResponse(raw, request);
         ProductionPolicy.ValidateGenerationPrompt(result.Prompt);
-        var body = BackgroundScoreSections.Replace(result.Prompt, match => match.Groups["score"].Success ? "" : match.Value);
+        var body = WithoutBackgroundScore(result.Prompt);
         ProductionPolicy.ValidateGenerationPrompt(body);
         var separator = body.EndsWith('\n') ? "\n" : "\n\n";
         if (body.EndsWith("\n\n", StringComparison.Ordinal) || body.EndsWith("\n\r\n", StringComparison.Ordinal)) separator = "";

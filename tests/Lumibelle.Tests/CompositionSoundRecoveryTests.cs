@@ -14,6 +14,37 @@ public sealed partial class ShotTests
     private static string SoundResponse(string prompt) => JsonSerializer.Serialize(new PromptCompositionResult(prompt, "Keep the selected visual references."), AtomicJsonFile.Options);
 
     [Fact]
+    public void ParsingAndRecoveryKeepDialogueAfterTheFinalScoreHeading()
+    {
+        var shot = Ready() with { Atmosphere = "Footsteps.", Music = "A choir swells." };
+        const string spoken = "Riley (S1) says <d>[English] Can you hear me?</d>";
+        var raw = SoundResponse(H3Policy.Compile(shot).TrimEnd() + "\n\n" + spoken);
+        var request = SoundRequest(shot);
+
+        var parsed = PromptComposer.Parse(raw, request);
+        var recovered = PromptComposer.RecoverResponse(raw, request);
+
+        Assert.Contains(spoken, parsed.Prompt);
+        Assert.DoesNotContain(shot.Music, parsed.Prompt);
+        Assert.EndsWith("non_diegetic_music:\nNo non-diegetic music.", parsed.Prompt);
+        Assert.Equal(parsed.Prompt, recovered.Result.Prompt);
+    }
+
+    [Fact]
+    public void ScoreRemovalKeepsInlineDialogueInOrderAndIgnoresHeadingsInsideSpeech()
+    {
+        const string first = "<d>[English] Read this:\noverall_soundscape: rain.</d>";
+        const string second = "<d>[English] Again?</d>";
+        var prompt = $"summary:\nRain.\n\nnon_diegetic_music: Strings. {first} Brass. {second}\nChoir.\n" +
+            "overall_soundscape:\nWind.";
+
+        var parsed = PromptComposer.Parse(SoundResponse(prompt), SoundRequest(Ready()));
+
+        Assert.Equal($"summary:\nRain.\n\n{first}\n{second}\noverall_soundscape:\nWind.\n\nnon_diegetic_music:\nNo non-diegetic music.",
+            parsed.Prompt);
+    }
+
+    [Fact]
     public void ScoreNormalizationRemovesDuplicateSectionsAndPreservesSpokenText()
     {
         var shot = Ready();
