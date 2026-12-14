@@ -13,66 +13,25 @@ public sealed partial class ShotTests
         "Scene", [], [], [], [], "", "", "", new(AiBackend.OpenRouter, "mock/script", "Mock model"));
     private static string SoundResponse(string prompt) => JsonSerializer.Serialize(new PromptCompositionResult(prompt, "Keep the selected visual references."), AtomicJsonFile.Options);
 
-    [Fact]
-    public void ParsingAndRecoveryKeepDialogueAfterTheFinalScoreHeading()
-    {
-        var shot = Ready() with { Atmosphere = "Footsteps.", Music = "A choir swells." };
-        const string spoken = "Riley (S1) says <d>[English] Can you hear me?</d>";
-        var raw = SoundResponse(H3Policy.Compile(shot).TrimEnd() + "\n\n" + spoken);
-        var request = SoundRequest(shot);
-
-        var parsed = PromptComposer.Parse(raw, request);
-        var recovered = PromptComposer.RecoverResponse(raw, request);
-
-        Assert.Contains(spoken, parsed.Prompt);
-        Assert.DoesNotContain(shot.Music, parsed.Prompt);
-        Assert.EndsWith("non_diegetic_music:\nNo non-diegetic music.", parsed.Prompt);
-        Assert.Equal(parsed.Prompt, recovered.Result.Prompt);
-    }
-
-    [Fact]
-    public void ScoreRemovalKeepsInlineDialogueInOrderAndIgnoresHeadingsInsideSpeech()
-    {
-        const string first = "<d>[English] Read this:\noverall_soundscape: rain.</d>";
-        const string second = "<d>[English] Again?</d>";
-        var prompt = $"summary:\nRain.\n\nnon_diegetic_music: Strings. {first} Brass. {second}\nChoir.\n" +
-            "overall_soundscape:\nWind.";
-
-        var parsed = PromptComposer.Parse(SoundResponse(prompt), SoundRequest(Ready()));
-
-        Assert.Equal($"summary:\nRain.\n\n{first}\n{second}\noverall_soundscape:\nWind.\n\nnon_diegetic_music:\nNo non-diegetic music.",
-            parsed.Prompt);
-    }
-
     [Theory]
-    [InlineData("\nStrings swell. ", "says")]
-    [InlineData(" ", "says")]
-    [InlineData("\n", "(quietly) says")]
-    public void ScoreRemovalKeepsOnlyTheSpeakerAndSpeechAfterMusicHeading(string beforeSpeaker, string delivery)
+    [InlineData("Riley (S1) says\n<d>[English] Hello.</d>")]
+    [InlineData("\nStrings swell. Riley (S1) says <d>[English] Hello.</d>")]
+    [InlineData("Mira (S1) says <d>[en] Ready?</d> Lee (S2) says <d>[en] Yes.</d>")]
+    [InlineData("Strings. <d>[English] Read this:\noverall_soundscape: rain.</d>\nBrass.")]
+    [InlineData("Riley (S1) says <d>[English] Hello.")]
+    public void DialogueInTheScoreLeavesTheWholeDraftForReview(string mixed)
     {
-        var spoken = $"Riley (S1) {delivery} <d>[English] Hello.</d>";
-        var raw = SoundResponse($"summary:\nRain.\n\nnon_diegetic_music:{beforeSpeaker}{spoken}");
         var request = SoundRequest(Ready());
+        var prompt = $"summary:\nRain.\n\nnon_diegetic_music: {mixed}";
+        var raw = SoundResponse(prompt);
 
         var parsed = PromptComposer.Parse(raw, request);
+        var recovered = PromptComposer.RecoverResponse(raw, request).Result;
 
-        Assert.Equal($"summary:\nRain.\n\n{spoken}\n\nnon_diegetic_music:\nNo non-diegetic music.", parsed.Prompt);
-        Assert.Equal(parsed.Prompt, PromptComposer.RecoverResponse(raw, request).Result.Prompt);
-    }
-
-    [Fact]
-    public void ScoreRemovalRetainsBothAttributionsWhenSpeakersShareALine()
-    {
-        var shot = Ready() with { Dialogue = [
-            new() { Speaker = "JAN (V.O.)", Language = "English", Text = "Ready?" },
-            new() { Speaker = "Riley", Language = "English", Text = "Yes." }] };
-        const string first = "JAN (V.O.) (S1) says <d>[English] Ready?</d>";
-        const string second = "<Subject 2> (S2) says: <d>[English] Yes.</d>";
-        var raw = SoundResponse($"summary:\nRain.\n\nnon_diegetic_music: Strings swell. {first} Brass rises. {second}");
-
-        var parsed = PromptComposer.Parse(raw, SoundRequest(shot));
-
-        Assert.Equal($"summary:\nRain.\n\n{first}\n{second}\n\nnon_diegetic_music:\nNo non-diegetic music.", parsed.Prompt);
+        Assert.Equal(prompt, parsed.Prompt);
+        Assert.Contains(parsed.Notes, note => note.Contains("non_diegetic_music") && note.Contains("unchanged"));
+        Assert.Equal(parsed.Prompt, recovered.Prompt);
+        Assert.Equal(parsed.Notes, recovered.Notes);
     }
 
     [Fact]

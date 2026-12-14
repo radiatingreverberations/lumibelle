@@ -22,9 +22,9 @@ public static partial class PromptComposer
 
     private const string HeadingStart = @"^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?";
     private const string HeadingEnd = @"(?:\*\*)?[ \t]*:";
-    // Match whole dialogue blocks before looking for section headings, even inside a score section.
+    // Quoted headings are speech. A stray dialogue tag in a score is enough to require review.
     private static readonly Regex DialogueOrHeading = new(
-        $@"(?<speech><d>(?:(?!<d>).)*?</d>)|{HeadingStart}(?:{string.Join("|", ProductionPolicy.Sections.Select(HeadingLabel))}){HeadingEnd}",
+        $@"(?<speech><d>(?:(?!<d>).)*?</d>|</?d>)|{HeadingStart}(?:{string.Join("|", ProductionPolicy.Sections.Select(HeadingLabel))}){HeadingEnd}",
         RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static string HeadingLabel(string name)
@@ -33,32 +33,19 @@ public static partial class PromptComposer
         return name == BackgroundScoreHeading ? $"(?<score>{label})" : label;
     }
 
-    private static Regex SpeakerAttribution(Shot shot)
+    private static PromptCompositionResult WithDefaultScore(PromptCompositionResult result)
     {
-        // Match backwards from <d>. Prefer the full authored name (including e.g. "JAN (V.O.)").
-        // A draft can also use a subject tag or a name absent from the saved dialogue.
-        var labels = SpeakerNames(shot).Where(name => name.Length > 0).OrderByDescending(name => name.Length).Select(Regex.Escape)
-            .Append(@"<Subject \d+>").Append(@"[\w'’-]+");
-        // Stop at the nearest speaker number, allowing delivery notes between it and the speech.
-        return new($@"(?:(?<![\w'’-])(?:{string.Join("|", labels)})[ \t]*)?\(S\d+\)[^\r\n<>.!?]*?\z",
-            RegexOptions.RightToLeft | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    }
-
-    private static string WithoutBackgroundScore(string prompt, Shot shot)
-    {
+        var prompt = result.Prompt;
         var body = new StringBuilder(prompt.Length);
-        Regex? attribution = null;
         var start = 0;
         var inScore = false;
         foreach (Match token in DialogueOrHeading.Matches(prompt))
         {
             if (token.Groups["speech"].Success)
             {
-                if (!inScore) continue;
-                attribution ??= SpeakerAttribution(shot);
-                var speaker = attribution.Match(prompt[start..token.Index]);
-                body.Append(speaker.Value).Append(token.Value).Append('\n');
-                start = token.Index + token.Length;
+                if (inScore)
+                    return result with { Notes = [.. result.Notes,
+                        "Review non_diegetic_music before generating. It contains dialogue, so the music instructions were left unchanged."] };
                 continue;
             }
 
@@ -67,7 +54,11 @@ public static partial class PromptComposer
             inScore = token.Groups["score"].Success;
         }
         if (!inScore) body.Append(prompt, start, prompt.Length - start);
-        return body.ToString();
+        var text = body.ToString();
+        ProductionPolicy.ValidateGenerationPrompt(text);
+        var separator = text.EndsWith('\n') ? "\n" : "\n\n";
+        if (text.EndsWith("\n\n", StringComparison.Ordinal) || text.EndsWith("\n\r\n", StringComparison.Ordinal)) separator = "";
+        return result with { Prompt = $"{text}{separator}{BackgroundScoreHeading}:\n{NoBackgroundScore}" };
     }
 
     // Task data is read by the model, not by people: indentation only costs prompt tokens. Nulls stay, since some
@@ -354,11 +345,7 @@ public static partial class PromptComposer
     {
         var result = ReadResponse(raw, request);
         ProductionPolicy.ValidateGenerationPrompt(result.Prompt);
-        var body = WithoutBackgroundScore(result.Prompt, request.Shot);
-        ProductionPolicy.ValidateGenerationPrompt(body);
-        var separator = body.EndsWith('\n') ? "\n" : "\n\n";
-        if (body.EndsWith("\n\n", StringComparison.Ordinal) || body.EndsWith("\n\r\n", StringComparison.Ordinal)) separator = "";
-        result = result with { Prompt = $"{body}{separator}{BackgroundScoreHeading}:\n{NoBackgroundScore}" };
+        result = WithDefaultScore(result);
         ProductionPolicy.ValidateGenerationPrompt(result.Prompt);
         return ProductionPolicy.PromptWarning(result.Prompt, request.Shot) is { } note ? result with { Notes = [.. result.Notes, note] } : result;
     }
