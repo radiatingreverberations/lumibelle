@@ -144,6 +144,21 @@ else
         @if (Selected is { } selectedForExport) { <button type="button" @onclick="ExportFromSelected">From the selected clip (@(_doc.Clips.IndexOf(selectedForExport) + 1)) to the end</button> }
         <button type="button" @onclick="ExportWhole" disabled="@ExportsWholeCut">Whole cut</button>
     </div>
+    <div class="cut-export-range">
+        <label>Subtitles<select @bind="_exportSubtitleMode">
+            <option value="@CutSubtitleMode.Off">Off</option>
+            <option value="@CutSubtitleMode.Selectable">Selectable track</option>
+            <option value="@CutSubtitleMode.BurnedIn">Burned into video</option>
+        </select></label>
+        @if (_exportSubtitleMode == CutSubtitleMode.BurnedIn)
+        {
+            <label>Subtitle size<select @bind="_exportSubtitleSize">
+                <option value="@CutSubtitleSize.Small">Small</option>
+                <option value="@CutSubtitleSize.Standard">Standard</option>
+                <option value="@CutSubtitleSize.Large">Large</option>
+            </select></label>
+        }
+    </div>
     <p class="cut-export-summary" role="status">@ExportSummary</p>
 </DialogContent><DialogActions><DialogFooter><MudButton OnClick="() => _exportOpen = false">Cancel</MudButton><MudButton OnClick="ConfirmExport" Color="Color.Primary" Variant="Variant.Filled">Export</MudButton></DialogFooter></DialogActions></InlineDialog>
 <ConfirmDialog @bind-Visible="_reloadOpen" Title="Reload saved cut?" ConfirmLabel="Reload saved cut" Danger="true" OnConfirm="Reload">

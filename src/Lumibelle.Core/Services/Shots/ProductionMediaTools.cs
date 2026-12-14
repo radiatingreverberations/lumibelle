@@ -20,6 +20,9 @@ public interface IProductionMediaTools
         => throw new WorkspaceStoreException("Take trimming is unavailable.");
     Task ExportCutAsync(IReadOnlyList<CutExportSegment> segments, string target, H3Settings settings, CancellationToken ct)
         => throw new WorkspaceStoreException("Cut export is unavailable.");
+    Task<CutSubtitleResult> ExportCutAsync(IReadOnlyList<CutExportSegment> segments, string target, H3Settings settings,
+        CutSubtitleOptions subtitles, string modelDirectory, CancellationToken ct)
+        => throw new WorkspaceStoreException("Cut subtitles are unavailable.");
     // Original presentation timestamps, including a nonzero first-frame timestamp.
     Task<IReadOnlyList<double>> ReelFrameTimesAsync(string source, H3Settings settings, CancellationToken ct)
         => throw new WorkspaceStoreException("Reel frame inspection is unavailable.");

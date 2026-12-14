@@ -12,6 +12,8 @@ namespace Lumibelle.Tests;
 public sealed class CutExportMediaTests : IDisposable
 {
     public static bool MediaTestsEnabled => Environment.GetEnvironmentVariable("LUMIBELLE_TEST_FFMPEG") == "1";
+    public static bool WhisperTestsEnabled => MediaTestsEnabled &&
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LUMIBELLE_TEST_WHISPER_MODELS"));
     private const string OptIn = "Set LUMIBELLE_TEST_FFMPEG=1 and provide FFmpeg/ffprobe to run media integration tests.";
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "lumibelle-cut-tests-" + Guid.NewGuid().ToString("N"));
     private readonly H3Settings _settings = new()
@@ -67,6 +69,57 @@ public sealed class CutExportMediaTests : IDisposable
         await AssertColor(output, 12, red: true);
         await AssertColor(output, 36, red: false);
         await AssertColor(output, 60, red: true);
+    }
+
+    [Fact(Skip = OptIn, SkipUnless = nameof(MediaTestsEnabled))]
+    public async Task ScriptedDialogueCanBeExportedWithoutAnAudioTimingModel()
+    {
+        var silent = await Fixture("blue");
+        var output = Path.Combine(_directory, "scripted.mp4");
+        var models = Path.Combine(_directory, "unused-models");
+        var segment = new CutExportSegment(silent, 0, 24, 24)
+        {
+            ClipNumber = 3,
+            Dialogue = [new ShotDialogue { Text = "No?" }]
+        };
+        var result = await _media.ExportCutAsync([segment], output, _settings,
+            new(CutSubtitleMode.Selectable), models, _timeout.Token);
+
+        Assert.Equal(1, result.CueCount);
+        Assert.Contains("estimated subtitle timing in clip 3", result.Notice);
+        Assert.False(Directory.Exists(models));
+        await AssertVideo(output, frames: 24, duration: 1, audio: false);
+    }
+
+    [Fact(Skip = "Set LUMIBELLE_TEST_FFMPEG=1 and LUMIBELLE_TEST_WHISPER_MODELS to a model cache. Requires FFmpeg with whisper and flite.",
+        SkipUnless = nameof(WhisperTestsEnabled))]
+    public async Task WhisperTimesTheSecondSentenceWithoutRestoringTheTrimmedFirstSentence()
+    {
+        Directory.CreateDirectory(_directory);
+        var source = Path.Combine(_directory, "speech.mp4");
+        var output = Path.Combine(_directory, "trimmed.mp4");
+        await Run(_settings.Ffmpeg, ["-hide_banner", "-loglevel", "error", "-nostdin",
+            "-f", "lavfi", "-i", "color=c=blue:s=64x64:r=24:d=8",
+            "-f", "lavfi", "-i", "flite=text='Good morning.':voice=slt,adelay=700:all=1[a];" +
+                "flite=text='How are you today?':voice=slt,adelay=4700:all=1[b];[a][b]amix=inputs=2:normalize=0,apad=whole_dur=8",
+            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-ar", "48000", "-c:a", "aac", source]);
+        var segment = new CutExportSegment(source, 96, 192, 24)
+        {
+            ClipNumber = 1,
+            Dialogue = [new ShotDialogue { Language = "English", Text = "Good morning. How are you today?" }]
+        };
+        var result = await _media.ExportCutAsync([segment], output, _settings, new(CutSubtitleMode.Selectable),
+            Environment.GetEnvironmentVariable("LUMIBELLE_TEST_WHISPER_MODELS")!, _timeout.Token);
+
+        Assert.Null(result.Notice);
+        Assert.Equal(1, result.CueCount);
+        await AssertVideo(output, frames: 96, duration: 4, audio: true);
+        var srt = System.Text.Encoding.UTF8.GetString(await Run(_settings.Ffmpeg,
+            ["-v", "error", "-i", output, "-map", "0:s:0", "-f", "srt", "pipe:1"]));
+        Assert.DoesNotContain("Good morning", srt);
+        Assert.Contains("How are you today?", srt);
+        // The retained voice starts after a short silence. An estimate would fill the clip from zero.
+        Assert.Matches(@"00:00:0(0,[5-9]|1,[0-2])\d{2} --> ", srt);
     }
 
     [Fact(Skip = OptIn, SkipUnless = nameof(MediaTestsEnabled))]

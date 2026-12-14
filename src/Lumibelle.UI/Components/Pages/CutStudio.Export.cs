@@ -19,6 +19,8 @@ public partial class CutStudio
     // The choice is kept between exports; one that ran to the end still does when clips are added.
     private bool _exportOpen, _exportToEnd = true;
     private int _exportFrom = 1, _exportTo = 1;
+    private CutSubtitleMode _exportSubtitleMode;
+    private CutSubtitleSize _exportSubtitleSize = CutSubtitleSize.Standard;
     private void OpenExport()
     {
         if (_exporting || _downloadingExport || _doc.Clips.Count == 0) return;
@@ -48,10 +50,11 @@ public partial class CutStudio
     private async Task ConfirmExport()
     {
         _exportOpen = false;
-        await Export(ExportsWholeCut ? null : new(_exportFrom - 1, _exportTo - 1));
+        await Export(ExportsWholeCut ? null : new(_exportFrom - 1, _exportTo - 1),
+            new(_exportSubtitleMode, _exportSubtitleSize));
     }
 
-    private async Task Export(CutExportRange? range = null)
+    private async Task Export(CutExportRange? range, CutSubtitleOptions subtitles)
     {
         if (_disposed || _exporting || _downloadingExport || _doc.Clips.Count == 0 || UnavailableTakes.Length > 0) return;
         var projectId = Id;
@@ -65,13 +68,15 @@ public partial class CutStudio
             if (!await Save() || _disposed || Id != projectId) return;
             cancellation.Token.ThrowIfCancellationRequested();
             var revision = _doc.Revision;
-            _exportStatus = $"Exporting saved revision {revision}{(range is null ? "" : ", " + range.Label)}. Later edits will not change this export.";
+            var action = subtitles.Mode == CutSubtitleMode.Off ? "Exporting" : "Preparing subtitles and exporting";
+            _exportStatus = $"{action} saved revision {revision}{(range is null ? "" : ", " + range.Label)}. Later edits will not change this export.";
             StateHasChanged();
-            var result = await CutExporter.ExportAsync(projectId, revision, range, cancellation.Token);
+            var result = await CutExporter.ExportAsync(projectId, revision, range, subtitles, cancellation.Token);
             if (_disposed || Id != projectId) return;
             cancellation.Token.ThrowIfCancellationRequested();
             _completedExport = result;
             _exportStatus = $"Revision {revision}{(result.Range is { } part ? ", " + part.Label + "," : "")} is ready. Downloads remain available for up to one hour, while this app is running.";
+            if (result.SubtitleNotice is { } notice) _exportStatus += " " + notice;
             // Rendering has finished; a native save dialog is not cancellable via
             // the render token. Keep its busy state separate.
             _exporting = false;

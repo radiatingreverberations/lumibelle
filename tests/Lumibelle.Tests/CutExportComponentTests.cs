@@ -21,6 +21,13 @@ public sealed partial class ShotTests
         public TaskCompletionSource? Hold;
         public Exception? Failure;
         public CutExportRange? Range;
+        public CutSubtitleOptions? Subtitles;
+        public Task<CutExportResult> ExportAsync(Guid projectId, long expectedRevision, CutExportRange? range,
+            CutSubtitleOptions subtitles, CancellationToken ct)
+        {
+            Subtitles = subtitles;
+            return ExportAsync(projectId, expectedRevision, range, ct);
+        }
         public async Task<CutExportResult> ExportAsync(Guid projectId, long expectedRevision, CutExportRange? range, CancellationToken ct = default)
         {
             Calls++; Revision = expectedRevision; Range = range; Entered.TrySetResult();
@@ -90,5 +97,14 @@ public sealed partial class ShotTests
         await StartExport(page, actions, dialogs);
         Assert.Contains("FFmpeg diagnostic sentinel", page.Markup);
         Assert.DoesNotContain("could not be downloaded", page.Markup);
+
+        exporter.Failure = null;
+        await page.InvokeAsync(() => actions.FindAll("button").Single(b => b.TextContent.Trim() == "Export MP4…").ClickAsync(new()));
+        Assert.DoesNotContain(dialogs.FindAll(".cut-export-dialog label"), label => label.TextContent.StartsWith("Subtitle size"));
+        dialogs.FindAll(".cut-export-dialog select")[2].Change(nameof(CutSubtitleMode.BurnedIn));
+        dialogs.WaitForElement(".cut-export-dialog label:nth-child(2) select");
+        dialogs.FindAll(".cut-export-dialog select")[3].Change(nameof(CutSubtitleSize.Large));
+        await page.InvokeAsync(() => dialogs.FindAll(".cut-export-dialog button").Single(b => b.TextContent.Trim() == "Export").ClickAsync(new()));
+        Assert.Equal(new(CutSubtitleMode.BurnedIn, CutSubtitleSize.Large), exporter.Subtitles);
     }
 }

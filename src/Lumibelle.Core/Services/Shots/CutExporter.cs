@@ -9,7 +9,17 @@ public sealed record CutExportResult(Guid Id, Guid ProjectId, long Revision, Dat
     public string Url => $"/downloads/projects/{ProjectId:D}/cuts/{Id:D}.mp4";
     /// <summary>The exported clips when only part of the cut was exported.</summary>
     public CutExportRange? Range { get; init; }
-    public string FileName => Range is { } range ? $"cut-clips-{range.First + 1}-{range.Last + 1}.mp4" : "cut.mp4";
+    public CutSubtitleMode SubtitleMode { get; init; }
+    public string? SubtitleNotice { get; init; }
+    public string FileName
+    {
+        get
+        {
+            var name = Range is { } range ? $"cut-clips-{range.First + 1}-{range.Last + 1}" : "cut";
+            var suffix = SubtitleMode switch { CutSubtitleMode.Selectable => "-subtitles", CutSubtitleMode.BurnedIn => "-burned-in", _ => "" };
+            return name + suffix + ".mp4";
+        }
+    }
 }
 
 /// <summary>A run of clips to export, by zero-based position in the cut, both ends included.</summary>
@@ -24,6 +34,10 @@ public interface ICutExporter
     Task<CutExportResult> ExportAsync(Guid projectId, long expectedRevision, CancellationToken ct = default) => ExportAsync(projectId, expectedRevision, null, ct);
     /// <param name="range">Only these clips, such as a second part; null exports the whole cut.</param>
     Task<CutExportResult> ExportAsync(Guid projectId, long expectedRevision, CutExportRange? range, CancellationToken ct = default);
+    Task<CutExportResult> ExportAsync(Guid projectId, long expectedRevision, CutExportRange? range, CutSubtitleOptions subtitles,
+        CancellationToken ct) => subtitles.Mode == CutSubtitleMode.Off
+            ? ExportAsync(projectId, expectedRevision, range, ct)
+            : throw new WorkspaceStoreException("Cut subtitles are unavailable.");
     Task<AssetMedia?> OpenAsync(Guid projectId, Guid exportId, CancellationToken ct = default);
 }
 
@@ -43,10 +57,16 @@ public sealed class CutExporter(ProjectFiles files, ICutStore cuts, IShotStore s
     private bool _disposed;
 
     public Task<CutExportResult> ExportAsync(Guid projectId, long expectedRevision, CancellationToken ct = default) => ExportAsync(projectId, expectedRevision, null, ct);
-    public async Task<CutExportResult> ExportAsync(Guid projectId, long expectedRevision, CutExportRange? range, CancellationToken ct = default)
+    public Task<CutExportResult> ExportAsync(Guid projectId, long expectedRevision, CutExportRange? range, CancellationToken ct = default) =>
+        ExportAsync(projectId, expectedRevision, range, new(CutSubtitleMode.Off), ct);
+
+    public async Task<CutExportResult> ExportAsync(Guid projectId, long expectedRevision, CutExportRange? range,
+        CutSubtitleOptions subtitles, CancellationToken ct)
     {
         if (projectId == Guid.Empty || expectedRevision < 0)
             throw new WorkspaceStoreException("Choose a saved cut before exporting.");
+        if (!Enum.IsDefined(subtitles.Mode) || !Enum.IsDefined(subtitles.Size))
+            throw new WorkspaceStoreException("Choose a valid subtitle mode and size.");
         lock (_sync) ObjectDisposedException.ThrowIf(_disposed, this);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
         var token = lifetime.Token;
@@ -62,13 +82,23 @@ public sealed class CutExporter(ProjectFiles files, ICutStore cuts, IShotStore s
             Directory.CreateDirectory(directory);
             var (segments, exported) = await CaptureAsync(projectId, expectedRevision, range, directory, token).ConfigureAwait(false);
             var output = Path.Combine(directory, "cut.mp4");
-            await media.ExportCutAsync(segments, output, configuration, token).ConfigureAwait(false);
+            CutSubtitleResult? subtitleResult = null;
+            if (subtitles.Mode == CutSubtitleMode.Off)
+                await media.ExportCutAsync(segments, output, configuration, token).ConfigureAwait(false);
+            else
+                subtitleResult = await media.ExportCutAsync(segments, output, configuration, subtitles,
+                    Path.Combine(paths.Data, "cache", "cut-subtitles"), token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (!File.Exists(output) || new FileInfo(output).Length == 0)
                 throw new WorkspaceStoreException("FFmpeg did not produce an export. Check its configuration and try again.");
             DeleteDirectory(Path.Combine(directory, "inputs"));
             var now = clock.GetUtcNow();
-            var result = new CutExportResult(id, projectId, expectedRevision, now + Retention) { Range = exported };
+            var result = new CutExportResult(id, projectId, expectedRevision, now + Retention)
+            {
+                Range = exported,
+                SubtitleMode = subtitleResult is { CueCount: > 0 } ? subtitles.Mode : CutSubtitleMode.Off,
+                SubtitleNotice = subtitleResult?.Notice
+            };
             lock (_sync)
             {
                 token.ThrowIfCancellationRequested();
@@ -102,15 +132,16 @@ public sealed class CutExporter(ProjectFiles files, ICutStore cuts, IShotStore s
             throw new WorkspaceStoreException("Add at least one available take to the cut before exporting.");
         if (range is { } chosen && (chosen.First < 0 || chosen.Last >= cut.Clips.Count || chosen.First > chosen.Last))
             throw new WorkspaceStoreException("Choose clips that are in the cut, the first before the last.");
+        var document = await shots.LoadAsync(projectId, ct).ConfigureAwait(false);
         // A range covering every clip is the whole cut.
         if (range?.Covers(cut.Clips.Count) == true) range = null;
-        var clips = range is { } part ? cut.Clips.Skip(part.First).Take(part.Last - part.First + 1).ToList() : cut.Clips;
-        var document = await shots.LoadAsync(projectId, ct).ConfigureAwait(false);
+        var clips = cut.Clips.Select((clip, index) => (Clip: clip, Index: index))
+            .Where(item => range is null || item.Index >= range.First && item.Index <= range.Last).ToList();
         var inputs = Path.Combine(exportDirectory, "inputs");
         Directory.CreateDirectory(inputs);
         var captured = new Dictionary<Guid, string>();
         var segments = new List<CutExportSegment>(clips.Count);
-        foreach (var clip in clips)
+        foreach (var (clip, index) in clips)
         {
             ct.ThrowIfCancellationRequested();
             var take = document.Takes.SingleOrDefault(t => t.Id == clip.TakeId)
@@ -139,7 +170,10 @@ public sealed class CutExporter(ProjectFiles files, ICutStore cuts, IShotStore s
                 }
                 captured.Add(take.Id, target);
             }
-            segments.Add(new(target, clip.StartFrame, clip.EndFrameExclusive, clip.Fps));
+            segments.Add(new(target, clip.StartFrame, clip.EndFrameExclusive, clip.Fps)
+            {
+                Dialogue = take.Snapshot.Shot.Dialogue, ClipNumber = index + 1
+            });
         }
         return (segments, range);
     }
