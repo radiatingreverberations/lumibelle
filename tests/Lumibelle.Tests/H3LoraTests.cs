@@ -55,14 +55,14 @@ public sealed partial class ShotTests
     [InlineData(TakeRefinementMode.Refine)] [InlineData(TakeRefinementMode.Rework)]
     public void RefinementKeepsOptionalLorasDropsTurboAndReencodesAtTheNewSize(TakeRefinementMode mode)
     {
-        var snapshot = WithLoras(PresetSnapshot("turbo8"));
+        var snapshot = WithLoras(PresetSnapshot("turbo4"));
         var package = new H3RefinementPackage(Guid.NewGuid(), 1024, new('A', 64), snapshot.Width, snapshot.Height, snapshot.FrameCount);
         var refinement = new TakeRefinement(Guid.NewGuid(), package, mode, 1344, 768, "upscaler.safetensors", H3UpscalerImplementation.Plus);
         var graph = JsonSerializer.SerializeToElement(ComfyH3Video.BuildWorkflow(snapshot, 1, Guid.NewGuid().ToString(), [],
             refine: new(refinement, "lumibelle-video.latent", "lumibelle-audio.latent"))).GetProperty("prompt");
         JsonElement Inputs(string node) => graph.GetProperty(node).GetProperty("inputs");
         string? From(string node, string input) => Inputs(node).GetProperty(input)[0].GetString();
-        // Character and style LoRAs stay; the Turbo LoRA and its sigma shift don't.
+        // Character and style LoRAs stay; the Turbo LoRA is dropped.
         Assert.Equal("1", From("lora_1", "model")); Assert.Equal("lora_1", From("lora_2", "model"));
         Assert.Equal("lora_2", From("6", "model"));
         Assert.False(graph.TryGetProperty("16", out _)); Assert.False(graph.TryGetProperty("18", out _));

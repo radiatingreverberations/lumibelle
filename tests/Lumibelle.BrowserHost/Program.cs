@@ -840,7 +840,7 @@ sealed class MockImages : IReferenceImageGenerator, IReferenceImageEditor
         ? new ComfyImageEditConfiguration(false, "Z-Image Base and Turbo support creation here. Choose an editing workflow to use references.", [], 0)
         : settings?.DefaultImageWorkflow == ImageWorkflow.MiniMaxH3Image ? new ComfyImageEditConfiguration(true, "Mock H3 Image edit ready.", [], 16)
         : settings?.DefaultImageWorkflow == ImageWorkflow.Fibo2 ? new ComfyImageEditConfiguration(true, "Mock Fibo editing ready.", [], 4)
-        : settings?.DefaultImageWorkflow == ImageWorkflow.MiniMaxH3 ? new ComfyImageEditConfiguration(true, "Mock MiniMax H3 editing ready.", [], H3ImagePolicy.MaximumReferences) { H3Presets = [new("pdd", "Mock PDD issue.", [])] }
+        : settings?.DefaultImageWorkflow == ImageWorkflow.MiniMaxH3 ? new ComfyImageEditConfiguration(true, "Mock MiniMax H3 editing ready.", [], H3ImagePolicy.MaximumReferences) { H3Presets = [new("fasth3-omni", "Mock FastH3 issue.", [])] }
         : settings?.DefaultImageWorkflow == ImageWorkflow.MossImage
         ? new ComfyImageEditConfiguration(!string.IsNullOrWhiteSpace(settings.MossImage?.EditLora), "Mock MOSS edit adapter check.", [new("moss-edit/adapter_model.safetensors", "MOSS Edit")], 4)
         : new ComfyImageEditConfiguration(true, "Mock editing ready.", [], settings?.DefaultImageWorkflow is ImageWorkflow.Flux3ImageKlein or ImageWorkflow.QwenImage21 ? 10 : settings?.DefaultImageWorkflow is ImageWorkflow.Flux2Klein9bKv or ImageWorkflow.CodexImages ? 8 : 2));

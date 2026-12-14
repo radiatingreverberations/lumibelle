@@ -29,16 +29,24 @@ public sealed class MockVideoGenerator(IAssetStore? assets = null, IShotStore? s
     public Task<H3Configuration> CheckAsync(AiSettings s, CancellationToken ct = default)
     {
         Interlocked.Increment(ref CheckCalls);
+        string[] orthfix = [H3AcceleratedCheckpoints.OrthfixCompactFile, "h3/" + H3AcceleratedCheckpoints.OrthfixHqFile];
+        var adapters = H3EulerAdapter.All.ToDictionary(a => a.Key, a => a.Key switch {
+            H3EulerAdapter.Fusion4 => new[] { a.File, "h3/" + a.File },
+            H3EulerAdapter.Pdmd4 => ["h3/" + a.File],
+            _ => [a.File]
+        });
         return Task.FromResult(Catalog ?? new H3Configuration(true, true, "Mock H3 Standard and Turbo are ready.", [s.H3.Model], [s.H3.Encoder], [s.H3.VideoVae,s.H3.AudioVae], [s.H3.TurboLora,s.H3.Turbo8StepLora,"h3/"+new H3Settings().Turbo8StepLora])
-        { DiscoverySucceeded = true, VideoReferenceIssue = null, StartFrameIssue = null, Presets = H3Presets.Offered.Select(key => new H3PresetSetup(key, null, key switch {
-                "larry" => [H3Presets.Checkpoint("larry", s.H3)!], "pdd" => [H3Presets.Checkpoint("pdd", s.H3)!], "turbo4" => [s.H3.TurboLora, "custom/renamed-ref2va-turbo.safetensors"],
+        { DiscoverySucceeded = true, VideoReferenceIssue = null, StartFrameIssue = null, Presets = H3Presets.Offered.Select(key => new H3PresetSetup(key,
+            adapters.TryGetValue(key, out var installed) && !installed.Contains(H3Presets.Checkpoint(key, s.H3)) ? "Choose an installed adapter." : null, key switch {
+                H3AcceleratedCheckpoints.Orthfix => orthfix, _ when adapters.TryGetValue(key, out var files) => files,
+                "larry" => [H3Presets.Checkpoint("larry", s.H3)!], "turbo4" => [s.H3.TurboLora, "custom/renamed-ref2va-turbo.safetensors"],
                 "turbo8" => [s.H3.Turbo8StepLora, "h3/"+new H3Settings().Turbo8StepLora, "custom/renamed-ref2va-turbo.safetensors"], _ => [] })).ToArray(), OptionalLoras = OptionalLoraCatalog?.Invoke(s) ?? new(true, "Mock H3 LoRAs ready.", ["h3/character.safetensors", "h3/styles/film.safetensors"]), Performance = new() { PyTorchIssue=null, KitchenIssue=null, SageIssue=null, SolIssue=null, FastArchiveIssue=null },
             PackageCaptureReady=true, RefinementIssue=null, LatentUpscalers=["mock-h3-3d.safetensors"],
             PreviewUpscaling=new(H3UpscalerImplementation.Plus, s.H3.LatentUpscaler == "mock-h3-3d.safetensors" ? null : "Choose an installed learned 3D upscaler checkpoint under Preview upscaling and Save."),
-            Turbo8StepReady=true, InstalledModels=[s.H3.Model,"custom/renamed-ref2va.safetensors"], InstalledEncoders=[s.H3.Encoder,"custom/renamed-h3-encoder.safetensors"], InstalledVaes=[s.H3.VideoVae,s.H3.AudioVae,"custom/renamed-vae.safetensors"], InstalledLoras=[s.H3.TurboLora,s.H3.Turbo8StepLora,"h3/"+new H3Settings().Turbo8StepLora,"custom/renamed-ref2va-turbo.safetensors",H3Presets.Checkpoint("larry", s.H3)!,H3HyperFlow.Checkpoint(s.H3)],
+            Turbo8StepReady=true, InstalledModels=[s.H3.Model, H3AcceleratedCheckpoints.CompactV1File, .. orthfix,"custom/renamed-ref2va.safetensors"], InstalledEncoders=[s.H3.Encoder,"custom/renamed-h3-encoder.safetensors"], InstalledVaes=[s.H3.VideoVae,s.H3.AudioVae,"custom/renamed-vae.safetensors"], InstalledLoras=[.. adapters.Values.SelectMany(x => x), s.H3.TurboLora,s.H3.Turbo8StepLora,"h3/"+new H3Settings().Turbo8StepLora,"custom/renamed-ref2va-turbo.safetensors",H3Presets.Checkpoint("larry", s.H3)!,s.H3.HyperFlowLora ?? H3HyperFlow.DefaultCheckpoint],
             // The preset and upscaler node packs are installed; KJNodes for SageAttention is not.
             // Stock frame selection and PNG saving, used for kept lossless frames.
-            Nodes=new[] { H3Requirements.LarryNodes, H3Requirements.PddNodes, H3Requirements.UpscalerNodes }.Select(r => r.Node!).Append("ImageFromBatch").Append("SaveImage").ToHashSet() });
+            Nodes=new[] { H3Requirements.LarryNodes, H3Requirements.UpscalerNodes }.Select(r => r.Node!).Append("ImageFromBatch").Append("SaveImage").ToHashSet() });
     }
     public async Task ValidateInputsAsync(VideoSnapshot s, CancellationToken ct)
     {

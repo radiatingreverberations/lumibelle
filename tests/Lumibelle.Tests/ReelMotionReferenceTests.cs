@@ -26,14 +26,14 @@ public sealed partial class ShotTests
         draft.Shot.Loras = [lora]; draft.Shot.ShotLoras = null;
         var prior = ShotCopy.Of(f.Settings.Value);
         var options = new MotionReferenceOptions(draft, draft.Source.BasePrompt, draft.Source.Instructions) {
-            GenerationPreset = "pdd", Generation = new(prior.ComfyUrl, prior.H3, [new(lora.Reference, lora.Strength)]) };
-        f.Settings.Value = prior with { H3 = prior.H3 with { Model = "changed.safetensors", PddCheckpoint = "changed-adapter.safetensors" } };
+            GenerationPreset = "larry", Generation = new(prior.ComfyUrl, prior.H3, [new(lora.Reference, lora.Strength)]) };
+        f.Settings.Value = prior with { H3 = prior.H3 with { Model = "changed.safetensors", LarryLora = "changed-adapter.safetensors" } };
         var submission = await capture.CaptureMotionReferenceAsync(Guid.NewGuid(), Guid.NewGuid(), f.Project.Id, options, _ct);
         var request = submission.Snapshot.Deserialize<AiVideoJobRequest>(AtomicJsonFile.Options)!;
-        Assert.Equal("pdd", request.Snapshot.Preset!.Key);
-        Assert.Equal(H3Presets.Checkpoint("pdd", prior.H3), request.Snapshot.Preset.Checkpoint);
+        Assert.Equal("larry", request.Snapshot.Preset!.Key);
+        Assert.Equal(H3Presets.Checkpoint("larry", prior.H3), request.Snapshot.Preset.Checkpoint);
         Assert.Equal(prior.H3.Model, request.Snapshot.Settings.Model);
-        Assert.Equal("pdd", request.Snapshot.Reel!.Recipe.GenerationPreset);
+        Assert.Equal("larry", request.Snapshot.Reel!.Recipe.GenerationPreset);
         Assert.Equal(lora, Assert.Single(request.Snapshot.Reel.Recipe.Loras!));
         Assert.Equal(.65f, Assert.Single(request.Snapshot.AppliedLoras!).Strength);
         AiVideoJobPolicy.Validate(request);

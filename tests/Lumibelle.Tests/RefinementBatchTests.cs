@@ -82,6 +82,21 @@ public sealed partial class ShotTests
         Assert.Equal("legacy-current.safetensors", request.Snapshot.Settings.Model);
     }
 
+    [Fact]
+    public async Task CompactBatchPinsHybridAndRequiresReselectionForAnOldImplicitBeta7Request()
+    {
+        var r = Refinement();
+        var entry = await TakeEntry(r, "Compact");
+        var options = entry.Options with { GenerationPreset = H3AcceleratedCheckpoints.Compact };
+        var batch = await r.Restart().CreateAsync(r.Project, Guid.NewGuid(),
+            new(Guid.NewGuid(), "", false, [entry with { Options = options }]), _ct);
+        var saved = Assert.Single(batch.Items).Options;
+        Assert.Equal(H3AcceleratedCheckpoints.CompactV1File, saved.Generation!.Settings.TenErosCompactModel);
+        Assert.Null(MotionReferencePolicy.Issue(saved));
+        var old = saved with { Generation = saved.Generation with { Settings = saved.Generation.Settings with { TenErosCompactModel = null } } };
+        Assert.Equal(H3AcceleratedCheckpoints.Beta7Issue, MotionReferencePolicy.Issue(old));
+    }
+
     [Theory]
     [InlineData(false)] [InlineData(true)]
     public async Task BatchFreezesPresetModelsAndEffectiveLorasAcrossRestartAndRetry(bool replace)
@@ -94,12 +109,12 @@ public sealed partial class ShotTests
         if (replace) entry.Options.Draft.Shot.Loras = [];
         r.Settings.Value = r.Settings.Value with { LoraLibrary = [new(character.Reference), new(film.Reference)] };
         var original = ShotCopy.Of(r.Settings.Value);
-        var options = entry.Options with { GenerationPreset = "pdd" };
+        var options = entry.Options with { GenerationPreset = "larry" };
         var batch = await workflow.CreateAsync(r.Project, Guid.NewGuid(), new(Guid.NewGuid(), "", false, [entry with { Options = options }]), _ct);
         var seed = batch.Items[0].Options.Seed;
         // Settings and registration changes after Queue cannot alter the held batch.
         r.Settings.Value = r.Settings.Value with { ComfyUrl = "http://different-server:8188", LoraLibrary = [],
-            H3 = original.H3 with { Model = "different.safetensors", PddCheckpoint = "different-adapter.safetensors" } };
+            H3 = original.H3 with { Model = "different.safetensors", LarryLora = "different-adapter.safetensors" } };
         workflow = r.Restart();
         await workflow.PrepareAsync(r.Project, batch.Id, batch.Items[0].Id, _ct);
         batch = Run(await workflow.LoadAsync(r.Project, _ct), batch.Id);
@@ -120,8 +135,8 @@ public sealed partial class ShotTests
         {
             Assert.Equal(seed, captured.Options.Seed);
             var request = captured.Submission!.Snapshot.Deserialize<AiVideoJobRequest>(AtomicJsonFile.Options)!;
-            Assert.Equal("pdd", request.Snapshot.Preset!.Key);
-            Assert.Equal(H3Presets.Checkpoint("pdd", original.H3), request.Snapshot.Preset.Checkpoint);
+            Assert.Equal("larry", request.Snapshot.Preset!.Key);
+            Assert.Equal(H3Presets.Checkpoint("larry", original.H3), request.Snapshot.Preset.Checkpoint);
             Assert.Equal(original.H3.Model, request.Snapshot.Settings.Model);
             Assert.Equal(lumibelle.Services.AI.AiProviderRegistry.NormalizeComfyUrl(original.ComfyUrl), request.Snapshot.ExecutionComfyUrl);
             Assert.Equal(replace ? [] : new[] { .8f, 1.2f }, (request.Snapshot.AppliedLoras ?? []).Select(l => l.Strength));
@@ -140,14 +155,14 @@ public sealed partial class ShotTests
             entry.Options.Draft.Shot.Loras = [lora];
             r.Settings.Value = r.Settings.Value with { LoraLibrary = [new(lora.Reference)] };
         }
-        entry = entry with { Options = entry.Options with { GenerationPreset = "pdd" } };
+        entry = entry with { Options = entry.Options with { GenerationPreset = "larry" } };
         var batch = await workflow.CreateAsync(r.Project, Guid.NewGuid(), new(Guid.NewGuid(), "", false, [entry]), _ct);
         var catalog = await r.Generator.CheckAsync(r.Settings.Value, _ct);
-        var adapter = H3Presets.Checkpoint("pdd", r.Settings.Value.H3)!;
+        var adapter = H3Presets.Checkpoint("larry", r.Settings.Value.H3)!;
         r.Generator.Catalog = kind switch {
             "model" => catalog with { InstalledModels = [] },
             "adapter" => catalog with { InstalledLoras = catalog.InstalledLoras.Where(f => f != adapter).ToArray(),
-                Presets = catalog.Presets.Select(p => p.Key == "pdd" ? p with { Files = [] } : p).ToArray() },
+                Presets = catalog.Presets.Select(p => p.Key == "larry" ? p with { Files = [] } : p).ToArray() },
             _ => catalog with { OptionalLoras = catalog.OptionalLoras! with { Files = [] } }
         };
         workflow = r.Restart();
@@ -378,14 +393,14 @@ public sealed partial class ShotTests
         Assert.Empty(dialogs.FindAll(".refine-row.needs-adjustment"));
         Assert.Empty(dialogs.FindAll("input[aria-label='Use refined frames from earlier clips']"));
         Act(() => dialogs.FindAll("input[type=radio]")[1].Change(true));
-        Act(() => dialogs.Find("select[aria-label='H3 generation preset']").Change("pdd"));
+        Act(() => dialogs.Find("select[aria-label='H3 generation preset']").Change("larry"));
         await dialogs.FindAll("button").Single(b => b.TextContent.Trim() == "Queue refinement").ClickAsync(new());
         dialogs.WaitForAssertion(() => Assert.NotNull(queued));
 
         Assert.Equal(RefinementBatchState.Held, queued!.State); Assert.False(queued.UseRefinedFrames);
         var item = Assert.Single(queued.Items);
         Assert.Equal(one.Id, item.SourceId); Assert.Equal(VideoResolution.Detail, item.Options.Resolution); Assert.NotNull(item.Options.Seed);
-        Assert.Equal("pdd", item.Options.GenerationPreset);
+        Assert.Equal("larry", item.Options.GenerationPreset);
         await workflow.PrepareAsync(r.Project, queued.Id, item.Id, _ct);
         Assert.Equal(1, r.Generator.CheckCalls - checks);
         var prepared = Run(await workflow.LoadAsync(r.Project, _ct), queued.Id).Items[0];

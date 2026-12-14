@@ -18,7 +18,7 @@
         <h3>Presets</h3>
         <p class="field-hint">Offered in the Shots preset picker. Each lists only what it needs beyond the required files.</p>
         @foreach (var key in H3Presets.Offered) { @PresetRow(key) }
-        <p class="field-hint">Spectrum, LightX2V 8-step, Turbo strength 0.75 and standalone HyperFlow were removed. Editable setups using them reset to Standard; saved takes retain their captured settings.</p>
+        <p class="field-hint">Drafts keep their saved presets. If a preset is retired, choose a replacement before generating. Existing takes and reels stay available.</p>
     </section>
 
     <section class="video-setup-group" aria-labelledby="video-add-ons">
@@ -92,17 +92,15 @@
     private H3RequirementState State(H3Requirement r) => H3Requirements.Status(r, _draft, _catalog).State;
     private (string Label, H3RequirementState State) PresetState(string key)
     {
+        if (H3Presets.UnavailableIssue(key, _draft) is not null) return ("Retired checkpoint", H3RequirementState.Missing);
         if (!Checked) return ("Not checked", H3RequirementState.NotChecked);
-        var ownModel = H3AcceleratedCheckpoints.Full(key) || key is H3SmdRecipe.Key or H3PikaFlexRecipe.Key or H3PtdRecipe.Key;
+        var ownModel = H3Presets.OwnModel(key);
         if (H3Requirements.Required.Any(r => (!ownModel || r.Id != "model") && State(r) == H3RequirementState.Missing)) return ("Needs required files", H3RequirementState.Missing);
         var extra = H3Requirements.ForPreset(key).Select(r => H3Requirements.Status(r, _draft, _catalog)).ToArray();
         if (extra.Any(s => s.State == H3RequirementState.Missing && s.Requirement.Kind == H3RequirementKind.NodePack)) return ("Needs node pack", H3RequirementState.Missing);
         if (extra.Any(s => s.State == H3RequirementState.Missing)) return ("Needs file", H3RequirementState.Missing);
         if (!CommonSetupUnchanged || H3Presets.Checkpoint(key, _checked!) != H3Presets.Checkpoint(key, _draft)) return ("Check again", H3RequirementState.NotChecked);
-        if (H3AcceleratedCheckpoints.Full(key) && H3AcceleratedCheckpoints.Model(_checked!, key) != H3AcceleratedCheckpoints.Model(_draft, key)) return ("Check again", H3RequirementState.NotChecked);
-        if (key == H3SmdRecipe.Key && H3SmdRecipe.Model(_checked!) != H3SmdRecipe.Model(_draft)) return ("Check again", H3RequirementState.NotChecked);
-        if (key == H3PikaFlexRecipe.Key && H3PikaFlexRecipe.Model(_checked!) != H3PikaFlexRecipe.Model(_draft)) return ("Check again", H3RequirementState.NotChecked);
-        if (key == H3PtdRecipe.Key && H3PtdRecipe.Model(_checked!) != H3PtdRecipe.Model(_draft)) return ("Check again", H3RequirementState.NotChecked);
+        if (ownModel && H3Presets.Model(key, _checked!) != H3Presets.Model(key, _draft)) return ("Check again", H3RequirementState.NotChecked);
         return _catalog!.Presets.FirstOrDefault(p => p.Key == key)?.Issue is null ? ("Ready", H3RequirementState.Installed) : ("Setup needed", H3RequirementState.Missing);
     }
     private (string Label, H3RequirementState State) UpscaleState => !Checked ? ("Not checked", H3RequirementState.NotChecked) :
@@ -140,6 +138,7 @@
     {
         var status = H3Requirements.Status(r, _draft, _catalog); var suggested = r.Downloads[0];
         var isFile = r.Kind == H3RequirementKind.File;
+        var retired = H3AcceleratedCheckpoints.IsBeta7File(status.Selected);
         IReadOnlyList<string> installed = _catalog is null ? [] : H3Requirements.Installed(r, _catalog);
         IReadOnlyList<string> recognized = _catalog is null ? [] : H3Requirements.Recognized(r, _catalog);
         var suggestedFiles = installed.Where(f => H3Requirements.Suggested(r, f)).ToArray();
@@ -153,7 +152,7 @@
                 @if (isFile && Checked)
                 {
                     <select class="video-requirement-select" aria-label="@(r.Label + " file")" value="@status.Selected" @onchange="e => Choose(r, e.Value?.ToString() ?? string.Empty)" disabled="@(_busy || Busy)">
-                        @if (!installed.Contains(status.Selected ?? string.Empty)) { <option value="@status.Selected">@(string.IsNullOrEmpty(status.Selected) ? "Choose an installed file…" : status.Selected + " (not installed)")</option> }
+                        @if (!installed.Contains(status.Selected ?? string.Empty)) { <option value="@status.Selected" disabled="@retired">@(retired ? "Beta7 Compact (retired)" : string.IsNullOrEmpty(status.Selected) ? "Choose an installed file…" : status.Selected + " (not installed)")</option> }
                         @foreach (var (label, files) in new[] { ("Suggested", suggestedFiles), ("Other H3 files", h3Files), (h3Files.Length > 0 ? "Everything else installed" : "Other installed files", otherFiles) })
                         {
                             if (files.Length > 0) { <optgroup label="@label">@foreach (var option in files) { <option value="@option">@option</option> }</optgroup> }
@@ -163,6 +162,7 @@
                 else { <div class="video-requirement-file">@(isFile && !string.IsNullOrEmpty(status.Selected) ? status.Selected : suggested.Name)</div> }
                 <p class="field-hint video-requirement-hint">@switch (status.State)
                 {
+                    case var _ when retired: <span role="status">@H3AcceleratedCheckpoints.Beta7Issue</span> break;
                     case H3RequirementState.Installed when isFile: <span>Found in <code>@r.Folder</code>.</span> break;
                     case H3RequirementState.Installed: <span>Installed in <code>custom_nodes</code>.</span> break;
                     case H3RequirementState.OtherFile: <span>Found in <code>@r.Folder</code>. It isn't one of the suggested files, so it works only if it's a compatible H3 file.</span> break;
@@ -222,6 +222,8 @@
             to.Model = from.Model; to.Encoder = from.Encoder; to.VideoVae = from.VideoVae; to.AudioVae = from.AudioVae; to.Performance = from.Performance;
             to.LarryLora = from.LarryLora; to.PddCheckpoint = from.PddCheckpoint; to.HyperFlowLora = from.HyperFlowLora; to.TurboLora = from.TurboLora;
             to.TenErosCompactModel = from.TenErosCompactModel;
+            to.OrthfixModel = from.OrthfixModel;
+            to.Fusion4 = from.Fusion4; to.Fusion8 = from.Fusion8; to.Pdmd4 = from.Pdmd4;
             to.SmdBaseModel = from.SmdBaseModel; to.SmdLora = from.SmdLora;
             to.PikaBaseModel = from.PikaBaseModel; to.PikaLora = from.PikaLora;
             to.FastH3Model = from.FastH3Model; to.PtdBaseModel = from.PtdBaseModel; to.PtdAdapter = from.PtdAdapter;

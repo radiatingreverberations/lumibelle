@@ -11,6 +11,8 @@ public static class ShotCopy
     public static T Of<T>(T value) => lumibelle.Services.Storage.ProjectJson.Copy(value);
 }
 
+public sealed record H3AdapterFiles(string? Model = null, string? Lora = null);
+
 public sealed record H3Settings
 {
     public H3PerformancePreferences Performance { get; set; } = new();
@@ -28,6 +30,14 @@ public sealed record H3Settings
     public string? HyperFlowLora { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? TenErosCompactModel { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? OrthfixModel { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public H3AdapterFiles? Fusion4 { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public H3AdapterFiles? Fusion8 { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public H3AdapterFiles? Pdmd4 { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? SmdBaseModel { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

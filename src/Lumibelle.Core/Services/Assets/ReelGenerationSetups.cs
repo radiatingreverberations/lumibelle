@@ -19,7 +19,6 @@ public static class ReelGenerationSetups
     public static void Apply(ReferenceReelDraft draft, GenerationSetup preset)
     {
         var captured = ShotCopy.Of(preset);
-        H3PresetMigrations.Apply(captured.Settings);
         var settings = captured.Settings;
         draft.GenerationSetup = captured;
         draft.GenerationPreset = settings.GenerationPreset;

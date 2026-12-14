@@ -23,16 +23,16 @@ public sealed partial class ShotTests
         var settings = new H3Settings { LatentUpscaler = "upscaler.safetensors", Performance = new() { Attention = attention, SolAttention = true, ArchiveCompression = H3ArchiveCompression.Compact } };
         var size = H3Policy.Size(aspect, shot.NativeResolution);
         return new(Guid.NewGuid(), 1, shot, H3Policy.Compile(shot), H3Policy.Fingerprint(shot), "http://localhost:8188", settings, size.Width, size.Height, H3Policy.Frames(shot.Duration!.Value), H3Policy.Profile)
-        { Preset = H3Presets.Capture(shot, settings, historical: true), OutputPolicy = new(archive), Sampling = H3Policy.Sampling(shot, settings),
+        { Preset = H3Presets.Capture(shot, settings), OutputPolicy = new(archive), Sampling = H3Policy.Sampling(shot, settings),
             Performance = H3Performance.Capture(H3Presets.NewPerformance(settings)),
             PreviewUpscale = shot.UpscalePreview ? H3PreviewUpscaling.Capture(H3UpscalerImplementation.Plus, settings.LatentUpscaler, aspect) : null };
     }
     [Fact]
     public void RemovedPresetsAreNeverListedForEditableSetups()
     {
-        Assert.Equal(["standard", "beta", "euler-beta", "larry", "pdd", "turbo4", H3AcceleratedCheckpoints.Compact, H3SmdRecipe.Key, H3PikaFlexRecipe.Key, H3AcceleratedCheckpoints.Fast, H3PtdRecipe.Key], H3Presets.Offered);
+        Assert.Equal(["standard", "beta", "euler-beta", "larry", "turbo4", "fusion-lite4", "fusion-lite8", "pdmd4", H3AcceleratedCheckpoints.Compact, "erosmax-orthfix", H3PikaFlexRecipe.Key, H3AcceleratedCheckpoints.Fast], H3Presets.Offered);
         Assert.Equal(H3Presets.Offered, H3Presets.Choices("larry"));
-        Assert.Equal(H3Presets.Offered, H3Presets.Choices("turbo8"));
+        Assert.Equal(H3Presets.Offered.Append("turbo8"), H3Presets.Choices("turbo8"));
         Assert.Equal("Turbo · 8 steps · Retired", H3Presets.ChoiceLabel("turbo8"));
         Assert.Equal("Larry · 6 steps", H3Presets.ChoiceLabel("larry"));
         Assert.Equal("Standard · 20 steps", H3Presets.ChoiceLabel("standard"));
@@ -45,7 +45,7 @@ public sealed partial class ShotTests
         }
     }
     [Theory]
-    [InlineData("standard")][InlineData("beta")][InlineData("euler-beta")][InlineData("larry")][InlineData("pdd")][InlineData("turbo4")]
+    [InlineData("standard")][InlineData("beta")][InlineData("euler-beta")][InlineData("larry")][InlineData("turbo4")]
     public void PresetsPreserveResolutionAudioAndArchiveChoices(string key)
     {
         foreach (var aspect in new[] { "16:9", "9:16", "1:1" })
@@ -60,9 +60,9 @@ public sealed partial class ShotTests
             Assert.Equal(archive, graph.TryGetProperty("15", out _)); Assert.Equal(archive, graph.TryGetProperty("17", out _));
             Assert.Equal(resolution == "upscaled", graph.TryGetProperty("41", out _)); Assert.False(graph.TryGetProperty("31", out _));
             Assert.Equal(resolution == "upscaled" ? "42" : "10", graph.GetProperty("12").GetProperty("inputs").GetProperty("samples")[0].GetString());
-            if (key == "pdd") { Assert.False(graph.TryGetProperty("9", out _)); Assert.Equal("51", sampler.GetProperty("sigmas")[0].GetString()); Assert.Equal(1, sampler.GetProperty("sigmas")[1].GetInt32()); }
+            Assert.Equal("9", sampler.GetProperty("sigmas")[0].GetString());
             if (key == "larry") Assert.Equal("MiniMaxH3TurboSampler", graph.GetProperty("8").GetProperty("class_type").GetString());
-            if (key is "larry" or "pdd" or "spectrum")
+            if (key == "larry")
             {
                 var expected = JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures/h3-presets-recipes.json")))![key]!;
                 var actual = JsonNode.Parse(graph.GetProperty("51").GetProperty("inputs").GetRawText())!; actual.AsObject().Remove("model");
@@ -71,31 +71,30 @@ public sealed partial class ShotTests
         }
     }
     [Theory]
-    [InlineData("standard")][InlineData("beta")][InlineData("euler-beta")][InlineData("larry")][InlineData("pdd")][InlineData("turbo4")]
+    [InlineData("standard")][InlineData("beta")][InlineData("euler-beta")][InlineData("larry")][InlineData("turbo4")]
     public void PresetsKeepOptionalLoraOrderAndAttentionWithoutStackingAccelerators(string key)
     {
         var snapshot = WithLoras(PresetSnapshot(key, attention: H3AttentionBackend.Sage));
         var graph = JsonSerializer.SerializeToElement(ComfyH3Video.BuildWorkflow(snapshot, 42, "test", [])).GetProperty("prompt");
         string Link(string node, string input) => graph.GetProperty(node).GetProperty("inputs").GetProperty(input)[0].GetString()!;
-        Assert.Equal(key is "larry" or "pdd" ? "51" : H3Presets.UsesTurboLora(key) ? "16" : "1", Link("lora_1", "model"));
+        Assert.Equal(key == "larry" ? "51" : H3Presets.UsesTurboLora(key) ? "16" : "1", Link("lora_1", "model"));
         Assert.Equal("lora_1", Link("lora_2", "model"));
-        Assert.Equal(key == "turbo8" ? "18" : "lora_2", Link("30", "model"));
-        Assert.Equal(key == "spectrum" ? "51" : "30", Link("6", "model"));
-        if (key == "spectrum") { Assert.Equal("30", Link("51", "model")); Assert.Equal("51", Link("9", "model")); }
-        Assert.Equal(key is "larry" or "pdd" or "spectrum", graph.TryGetProperty("51", out _));
+        Assert.Equal("lora_2", Link("30", "model"));
+        Assert.Equal("30", Link("6", "model"));
+        Assert.Equal(key == "larry", graph.TryGetProperty("51", out _));
         Assert.Equal(H3Presets.UsesTurboLora(key), graph.TryGetProperty("16", out _));
         Assert.False(graph.TryGetProperty("31", out _));
     }
     [Theory]
-    [InlineData("larry")][InlineData("pdd")]
+    [InlineData("larry")]
     public void PresetContractsValidateInstalledFilesAndFailIndependently(string key)
     {
         var root = PresetCatalog(); var settings = new H3Settings(); var shot = Ready(); shot.GenerationPreset = key;
         H3Configuration Check() => ComfyH3Video.Inspect(JsonSerializer.SerializeToElement(root), settings);
         Assert.True(Check().Ready(shot), Check().Issue(shot));
-        root[H3Presets.Node(key)]!["output"] = new JsonArray("WRONG");
+        root[H3Presets.LarryNode]!["output"] = new JsonArray("WRONG");
         Assert.False(Check().Ready(shot)); Assert.True(Check().Ready(Ready()));
-        Assert.Contains(H3Presets.Node(key), Check().Issue(shot));
+        Assert.Contains(H3Presets.LarryNode, Check().Issue(shot));
     }
     [Theory]
     [InlineData("missing-file")][InlineData("range")][InlineData("range-type")][InlineData("new-required")][InlineData("missing-sampler")][InlineData("file-subfolder")]
@@ -165,7 +164,7 @@ public sealed partial class ShotTests
         Assert.True(new ShotTake { Snapshot = old }.HasLosslessFrames);
     }
     [Theory]
-    [InlineData("larry", false)][InlineData("pdd", false)][InlineData("standard", true)]
+    [InlineData("larry", false)][InlineData("fusion-lite4", false)][InlineData("standard", true)]
     public async Task PresetAndOutputSurviveQueueRecoveryAndAdditionalCandidates(string key, bool archive)
     {
         using var f = await QueuedVideoFixture.Create(this);

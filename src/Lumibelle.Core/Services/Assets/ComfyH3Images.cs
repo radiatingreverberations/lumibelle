@@ -44,6 +44,7 @@ public sealed class ComfyH3Images(IHttpClientFactory clients)
             width < 32 || height < 32 || width % 32 != 0 || height % 32 != 0 || (long)width * height > H3ImagePolicy.MaximumPixels ||
             LoraPolicy.InvalidApplied(applied, ImageWorkflow.MiniMaxH3) || applied.Any(l => LoraPolicy.ReservedH3(l.Reference.FileName, h3)))
             throw new AiGenerationException("Check the MiniMax H3 instruction, canvas, seed, optional LoRAs and references (one to nine).");
+        if (H3Presets.UnavailableIssue(preset, h3) is { } unavailable) throw new AiGenerationException(unavailable);
         if (!H3Presets.OwnModel(preset) && ComfyH3Video.OrdinaryModelFileIssue(h3.Model) is { } issue) throw new AiGenerationException(issue);
         var effective = h3 with { Model = H3Presets.Model(preset, h3) };
         var sampling = H3ImagePolicy.Sampling(h3, preset);
@@ -72,13 +73,16 @@ public sealed class ComfyH3Images(IHttpClientFactory clients)
         // As in the video graph: the schedule reads the base model unless a preset says otherwise, and the guider the patched one.
         var model = LoraPolicy.AddNodes(nodes, H3PresetGraph.Adapters(preset, effective, sampling, "1", Node), applied);
         var scheduleModel = "1";
-        if (H3AcceleratedCheckpoints.Full(preset)) { model = H3AcceleratedCheckpoints.Apply(model, Node, preset); scheduleModel = "18"; }
+        if (H3AcceleratedCheckpoints.Full(preset)) {
+            if (!H3AcceleratedCheckpoints.Matches(effective.Model, preset)) throw new AiGenerationException("Select the checkpoint for this generation preset.");
+            model = H3AcceleratedCheckpoints.Apply(model, Node, preset); scheduleModel = "18";
+        }
         if (preset == "larry") scheduleModel = model;
         Node("6", "BasicGuider", new { model = Link(model), conditioning = Link("5") });
         Node("7", "RandomNoise", new { noise_seed = seed });
-        H3PresetGraph.Sampler(preset, sampling.Sampler, model, Node);
-        H3PresetGraph.Schedule(preset, sampling, model, scheduleModel, Node);
-        Node("10", "SamplerCustomAdvanced", new { noise = Link("7"), guider = Link("6"), sampler = Link("8"), sigmas = H3PresetGraph.Sigmas(preset), latent_image = Link("join") });
+        H3PresetGraph.Sampler(preset, sampling.Sampler, Node);
+        H3PresetGraph.Schedule(preset, sampling, scheduleModel, Node);
+        Node("10", "SamplerCustomAdvanced", new { noise = Link("7"), guider = Link("6"), sampler = Link("8"), sigmas = Link("9"), latent_image = Link("join") });
         Node("11", "VAEDecode", new { samples = Link("10"), vae = Link("3") });
         Node(OutputNode, "PreviewImage", new { images = Link("11") });
         return new { client_id = clientId ?? Guid.NewGuid().ToString("D"), prompt = nodes };

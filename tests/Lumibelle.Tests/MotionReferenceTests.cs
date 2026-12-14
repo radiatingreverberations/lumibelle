@@ -14,10 +14,10 @@ public sealed partial class ShotTests
 {
     [Theory]
     [InlineData("standard")] [InlineData(H3AcceleratedCheckpoints.Compact)]
-    [InlineData(H3SmdRecipe.Key)] [InlineData(H3AcceleratedCheckpoints.Fast)] [InlineData(H3PtdRecipe.Key)]
+    [InlineData(H3AcceleratedCheckpoints.Fast)] [InlineData(H3AcceleratedCheckpoints.Orthfix)]
     public async Task NewRecipesCaptureLocallyAndSubmitOnlyUpstreamNodes(string key)
     {
-        var snapshot = H3PtdRecipe.Effective(H3SmdRecipe.Effective(H3AcceleratedCheckpoints.Effective(PresetSnapshot(key))));
+        var snapshot = H3AcceleratedCheckpoints.Effective(PresetSnapshot(key));
         var request = new AiVideoJobRequest(2, Guid.NewGuid(), snapshot, []);
         // Null dependencies deliberately fail if capture tries HTTP or filesystem access.
         var generator = new ComfyH3Video(null!, null!, null!, null!, null!, null!);

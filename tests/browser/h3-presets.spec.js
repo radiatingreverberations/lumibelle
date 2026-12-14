@@ -20,10 +20,12 @@ test('presets, setup and optional archives survive autosave and queue capture', 
   const preset = page.getByRole('combobox', { name: 'Generation preset', exact: true });
   const archive = page.getByLabel('Save lossless frames', { exact: true });
   // Every current preset (H3Presets.Offered); retired recipes such as HyperFlow are not offered.
-  await expect(preset.locator('option')).toHaveCount(11);
+  await expect(preset.locator('option')).toHaveCount(12);
   expect(await preset.locator('option').evaluateAll(nodes => nodes.map(n => n.value))).toEqual(
-    ['standard', 'beta', 'euler-beta', 'larry', 'pdd', 'turbo4', '10eros-compact', 'smd4', 'pika-flex6', 'fasth3-omni', 'ptd-refasym6']);
+    ['standard', 'beta', 'euler-beta', 'larry', 'turbo4', 'fusion-lite4', 'fusion-lite8', 'pdmd4', '10eros-compact', 'erosmax-orthfix', 'pika-flex6', 'fasth3-omni']);
   await expect(preset).toHaveValue('standard'); await expect(archive).not.toBeChecked();
+  await preset.selectOption('fusion-lite8');
+  await expect.poll(async () => (await state()).shots[0].generationPreset).toBe('fusion-lite8');
   await preset.selectOption('larry');
   await expect.poll(async () => (await state()).shots[0].generationPreset).toBe('larry');
   await request.post('/fixtures/video-preset?key=larry&available=false');
@@ -67,13 +69,13 @@ test('presets, setup and optional archives survive autosave and queue capture', 
   await expect(review.getByText('Not requested', { exact: true })).toBeVisible();
   await page.screenshot({ path: 'test-results/h3-presets-desktop.png', fullPage: true });
   await review.getByRole('button', { name: 'Close', exact: true }).click();
-  await toolsTab(page, 'Generate'); await archive.check(); await preset.selectOption('pdd');
+  await toolsTab(page, 'Generate'); await archive.check(); await preset.selectOption('fusion-lite4');
   await expect.poll(async () => (await state()).shots[0].saveLosslessFrames).toBe(true);
-  await expect.poll(async () => (await state()).shots[0].generationPreset).toBe('pdd');
+  await expect.poll(async () => (await state()).shots[0].generationPreset).toBe('fusion-lite4');
   await page.reload(); await expect(page.locator('.shots-heading')).toHaveAttribute('data-interactive', 'true');
-  await toolsTab(page, 'Generate'); await expect(archive).toBeChecked(); await expect(preset).toHaveValue('pdd');
+  await toolsTab(page, 'Generate'); await expect(archive).toBeChecked(); await expect(preset).toHaveValue('fusion-lite4');
   await generateTakes(page);
   await expect.poll(async () => (await state()).takes.length, { timeout: 30000 }).toBe(2);
-  const archived = (await state()).takes.find(t => t.snapshot.preset.key === 'pdd');
+  const archived = (await state()).takes.find(t => t.snapshot.preset.key === 'fusion-lite4');
   expect(archived.frames.length).toBe(archived.snapshot.frameCount);
 });

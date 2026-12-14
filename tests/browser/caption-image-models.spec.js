@@ -78,12 +78,16 @@ test('MiniMax H3 edits with Video model files and refuses creation', async ({ pa
   const preset = page.getByLabel('Generation preset', { exact: true });
   await expect(preset).toHaveValue('standard');
   await expect(preset.locator('option[value=turbo8]')).toHaveCount(0);
+  await preset.selectOption('pdmd4');
+  await expect(page.locator('.qwen-image-options')).toContainText('FL2VA');
+  await preset.selectOption('erosmax-orthfix');
+  await expect(page.locator('.qwen-image-options')).toContainText('SLA');
   await preset.selectOption('10eros-compact');
   await expect(page.locator('.qwen-image-options')).toContainText('embedded eight-step Turbo');
   await expect(page.locator('.qwen-image-options')).not.toContainText('motion reference');
   await expect(page.getByRole('button', { name: 'Generate edited images', exact: true })).toBeEnabled();
-  await preset.selectOption('pdd');
-  await expect(page.locator('.qwen-image-options [role=alert]')).toContainText('Mock PDD issue');
+  await preset.selectOption('fasth3-omni');
+  await expect(page.locator('.qwen-image-options [role=alert]')).toContainText('Mock FastH3 issue');
   await expect(page.getByRole('button', { name: 'Generate edited images', exact: true })).toBeDisabled();
 });
 

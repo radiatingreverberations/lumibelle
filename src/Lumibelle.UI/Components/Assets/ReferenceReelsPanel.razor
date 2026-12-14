@@ -164,7 +164,8 @@
                     @* Prompt, right above with its status, says what is missing; an overlay hint here covered that button. *@
                     <span class="reel-generate-target generation-primary-action" tabindex="@(!HasPromptPair ? 0 : (int?)null)" role="group"
                         title="@(!HasPromptPair ? "Add a prompt and use guidance in Prompt." : null)" aria-label="@(!HasPromptPair ? "Generate reel unavailable: add a prompt and use guidance in Prompt." : null)">
-                        <MudButton OnClick="Generate" Disabled="@(_busy || _presetBusy || ActivePreset?.Archived == true || _resettingDraft || ActiveVideo is not null || _enqueue is not null || !_loraValid || !HasPromptPair || ReferenceReels.NeedsEnvironmentReplacement(_draft))" Color="Color.Primary" Variant="Variant.Filled" FullWidth="true">@GenerateLabel</MudButton>
+                        @if (PresetIssue is { } presetIssue) { <p role="status">@presetIssue</p> }
+                        <MudButton OnClick="Generate" Disabled="@(PresetIssue is not null || _busy || _presetBusy || ActivePreset?.Archived == true || _resettingDraft || ActiveVideo is not null || _enqueue is not null || !_loraValid || !HasPromptPair || ReferenceReels.NeedsEnvironmentReplacement(_draft))" Color="Color.Primary" Variant="Variant.Filled" FullWidth="true">@GenerateLabel</MudButton>
                     </span>
                     @if (videoJob is not null) { <MudButton Class="shot-review-latest" OnClick="() => ViewJob(videoJob)" Size="Size.Small" aria-label="@(ActiveVideo is null ? "Review latest batch" : "View request")" title="@(ActiveVideo is null ? "Review latest batch" : "View request")">Review</MudButton> }
                 </div>
@@ -292,8 +293,8 @@
                     </div>
                     <p class="field-hint">Shared across shots, reels and projects. Prompts, references and looks stay with each reel; saved reels keep their original settings.</p>
                     @if (ActivePreset is null) { <p class="field-hint">This recipe keeps its saved settings. Choose a preset above, or save these settings as a preset.</p> }
-                    <section class="reel-generation-settings"><label>Generation preset<select aria-label="Generation preset" value="@H3Presets.Key(ReferenceReels.Inputs(_draft))" @onchange="ChangeQuality">@foreach (var key in H3Presets.Choices(H3Presets.Key(ReferenceReels.Inputs(_draft)))) { <option value="@key">@H3Presets.ChoiceLabel(key)</option> }</select></label>
-                        @if (_draft.GenerationPresetMigration is { } migration) { <p role="status">@migration</p> }
+                    <section class="reel-generation-settings"><label>Generation preset<select aria-label="Generation preset" value="@H3Presets.Key(ReferenceReels.Inputs(_draft))" @onchange="ChangeQuality">@foreach (var key in H3Presets.Choices(H3Presets.Key(ReferenceReels.Inputs(_draft)))) { <option value="@key" disabled="@H3Presets.Retired(key)">@H3Presets.ChoiceLabel(key)</option> }</select></label>
+                        @if (PresetIssue is { } unavailable) { <p role="status">@unavailable</p> }
                         <label><input type="checkbox" checked="@(_draft.SaveLosslessFrames ?? true)" @onchange="ChangeKeepFrames" />Keep lossless frames</label><a href="@AiSettingsNavigation.Link(Navigation, "video", ProjectId, "assets")">Video model settings</a></section>
                     <details class="reel-loras"><summary>H3 LoRAs · @(_draft.Loras?.Count(l => l.Enabled && l.Strength != 0) ?? 0) active</summary>
                         @if (_loraSettings is { } loraSettings) {

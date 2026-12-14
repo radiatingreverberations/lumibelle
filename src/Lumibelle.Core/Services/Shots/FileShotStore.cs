@@ -77,14 +77,12 @@ public sealed partial class FileShotStore(ProjectFiles files, TimeProvider clock
     public async Task<ShotRecovery?> LoadRecoveryAsync(Guid projectId, Guid recoveryId, CancellationToken ct = default)
     {
         var recovery = await Documents.FindAsync<ShotRecovery>(await files.DirectoryAsync(projectId, ct), projectId, "recovery", recoveryId.ToString("D"), attach: true, ct);
-        foreach (var shot in recovery?.Shots ?? []) H3PresetMigrations.Apply(shot);
         return recovery;
     }
     /// <summary>The current shots only, for callers that read coverage without the takes, Trash or receipts.</summary>
     internal async Task<List<Shot>> LoadShotsAsync(Guid projectId, CancellationToken ct = default)
     {
         var shots = await Documents.LoadListAsync<Shot>(await files.DirectoryAsync(projectId, ct), projectId, "shots", ct);
-        foreach (var shot in shots) H3PresetMigrations.Apply(shot);
         return shots;
     }
     private static async Task<ShotDocument> Read(string dir, Guid id, CancellationToken ct, bool complete = false)
@@ -103,8 +101,6 @@ public sealed partial class FileShotStore(ProjectFiles files, TimeProvider clock
                 shot.AspectOverride = shot.Aspect == "16:9" ? null : shot.Aspect;
             doc.SchemaVersion = 2;
         }
-        foreach (var shot in doc.Shots.Concat(doc.Recovery.SelectMany(r => r.Shots)).Concat(doc.Trash.Where(t => t.Owner is not null).Select(t => t.Owner!)))
-            H3PresetMigrations.Apply(shot);
     }
     public static void Validate(ShotDocument d, Guid id)
     {
@@ -129,7 +125,7 @@ public sealed partial class FileShotStore(ProjectFiles files, TimeProvider clock
         foreach (var t in d.Takes.Concat(d.Trash.Where(t => t.Take is not null).Select(t => t.Take!)))
         {
             if (t.CopyRequest is { } copied) {
-                lumibelle.Services.AI.AiVideoJobPolicy.Validate(copied);
+                lumibelle.Services.AI.AiVideoJobPolicy.Validate(copied, historical: true);
                 if (t.CopySource is null || copied.BatchId != t.RunId || ReferenceSetups.Hash(copied.Snapshot) != ReferenceSetups.Hash(t.Snapshot))
                     throw new WorkspaceStoreException("A copied take does not match its retained request.");
             }
@@ -180,7 +176,7 @@ public sealed partial class FileShotStore(ProjectFiles files, TimeProvider clock
         => SaveCore(projectId, shots, null, expectedRevision, "Edit image references", ct, assetRevision);
     private async Task<ShotDocument> SaveCore(Guid projectId, IReadOnlyList<Shot> shots, IReadOnlyList<SceneReferenceSetup>? setups, long expectedRevision, string reason, CancellationToken ct, long? assetRevision = null, IReadOnlyList<DirectionStrategy>? strategies = null)
     {
-        var captured = ShotCopy.Of(shots.ToList()); foreach (var s in captured) { H3PresetMigrations.Apply(s); H3Policy.Validate(s); }
+        var captured = ShotCopy.Of(shots.ToList()); foreach (var s in captured) H3Policy.Validate(s);
         var capturedSetups = setups is null ? null : ShotCopy.Of(setups.ToList());
         var capturedStrategies = strategies is null ? null : ShotCopy.Of(strategies.ToList());
         if (capturedStrategies is not null) ShotDirections.ValidateStrategies(capturedStrategies);

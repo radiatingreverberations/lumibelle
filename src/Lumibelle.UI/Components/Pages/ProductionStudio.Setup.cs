@@ -25,7 +25,7 @@ public partial class ProductionStudio
     private string? ShotPreparationIssue => Selected is { } shot ? lumibelle.Services.Production.ProductionPolicy.ShotPreparationIssue(shot) : null;
     private string ShotPreparationAction => Selected?.SceneId is null || Selected?.ApprovedScriptId is null ? "Choose scene"
         : string.IsNullOrWhiteSpace(Selected.Description) ? "Add direction" : "Set duration";
-    private string GenerationIssueAction => ActiveGlobalSetup?.Archived == true ? "Review preset"
+    private string GenerationIssueAction => ActiveGlobalSetup?.Archived == true || PresetIssue is not null ? "Review preset"
         : ShotPreparationIssue is not null ? ShotPreparationAction
         : ReferenceRepairIssue is not null ? "Review references" : PromptReviewIssue is not null ? "Review prompt" : "Review preset";
     private bool PromptBlocksGeneration => GenerationIssue is not null && GenerationIssueAction == "Review prompt";
@@ -91,7 +91,7 @@ public partial class ProductionStudio
     }
     private async Task ReviewGenerationIssue()
     {
-        if (ActiveGlobalSetup?.Archived == true) await OpenSetupDialog("Settings");
+        if (ActiveGlobalSetup?.Archived == true || PresetIssue is not null) await OpenSetupDialog("Settings");
         else if (ShotPreparationIssue is not null) await CompleteShotDetails();
         else if (ReferenceRepairIssue is not null) OpenReferencePicker();
         else await OpenSetupDialog(PromptReviewIssue is not null ? "Prompt" : "Settings");

@@ -30,7 +30,7 @@ test('refine selected takes as a held background batch', async ({ page, request,
   await expect(dialog.getByRole('button', { name: 'Queue 2 refinements', exact: true })).toBeEnabled({ timeout: 30000 });
   await expect(dialog.locator('.refine-row')).toHaveCount(2);
   await expect(dialog.getByLabel('H3 generation preset', { exact: true })).toHaveValue('standard');
-  await dialog.getByLabel('H3 generation preset', { exact: true }).selectOption('pdd');
+  await dialog.getByLabel('H3 generation preset', { exact: true }).selectOption('larry');
   await expect(dialog.locator('.refine-models').first()).toContainText('.safetensors');
   await dialog.locator('#batch-lora-add').fill('Batch character');
   await page.getByRole('option').filter({ hasText: 'Batch character' }).click();
@@ -89,7 +89,7 @@ test('refine selected takes as a held background batch', async ({ page, request,
   await expect(returned.locator('.refinement-counts')).toContainText('Completed2');
   const results = (await state()).takes.filter(t => !drafts.some(d => d.id === t.id));
   expect(results.map(t => [t.width, t.height]).sort()).toEqual([[1120, 640], [832, 480]].sort());
-  expect(results.every(t => t.snapshot.motionReference && t.snapshot.shot.generationPreset === 'pdd')).toBe(true);
+  expect(results.every(t => t.snapshot.motionReference && t.snapshot.shot.generationPreset === 'larry')).toBe(true);
   expect(results.every(t => JSON.stringify(t.snapshot.appliedLoras.map(l => l.strength)) === '[0.8,1.2]')).toBe(true);
   expect((await state()).shots[0].selectedTakeId ?? null).toBe(selectedBefore);
 
@@ -240,7 +240,7 @@ test('history stays compact and follows an opened batch through retry and comple
   await cancelled.getByRole('button', { name: 'New request…', exact: true }).click();
   const revise = page.getByRole('dialog', { name: 'Refine from video', exact: true });
   await expect(revise.getByLabel('H3 generation preset', { exact: true })).toHaveValue('standard');
-  await revise.getByLabel('H3 generation preset', { exact: true }).selectOption('pdd');
+  await revise.getByLabel('H3 generation preset', { exact: true }).selectOption('larry');
   await revise.getByLabel('Batch LoRA policy', { exact: true }).selectOption('replace');
   await expect(revise.locator('.refine-effective-loras')).toContainText('None');
   await revise.getByRole('radio', { name: 'Hold until started', exact: true }).check();
@@ -249,7 +249,7 @@ test('history stays compact and follows an opened batch through retry and comple
   const saved = await (await request.get(`/fixtures/${id}/refinement-batches`)).json();
   const prior = saved.runs.find(r => r.name === 'History batch 0').items[0];
   const fresh = saved.runs.at(-1).items[0];
-  expect(fresh.options.generationPreset).toBe('pdd');
+  expect(fresh.options.generationPreset).toBe('larry');
   expect(fresh.options.seed).not.toBe(prior.options.seed);
   await cancelled.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(active).toHaveAttribute('aria-selected', 'true');

@@ -14,13 +14,21 @@ public static class H3GenerationRecipes
 
     public static async Task<AiVideoJobRequest> StampAsync(AiVideoJobRequest request, IVideoGenerator generator, CancellationToken ct)
     {
-        request = request with { Recipe = null, Snapshot = H3PikaFlexRecipe.Effective(H3PtdRecipe.Effective(H3SmdRecipe.Effective(H3AcceleratedCheckpoints.Effective(request.Snapshot)))) };
+        var snapshot = request.Snapshot;
+        H3Presets.RequireAvailable(snapshot);
+        var settings = snapshot.Settings;
+        var model = H3Presets.Model(H3Presets.Key(snapshot.Shot), settings);
+        request = request with { Recipe = null, Snapshot = snapshot with { Settings = settings with { Model = model } } };
         var recipe = await generator.CaptureRecipeAsync(request, ct);
-        H3AcceleratedCheckpoints.ValidateIdentity(request.Snapshot, recipe);
-        H3SmdRecipe.ValidateIdentity(request.Snapshot, recipe, request.Refinement is null);
-        H3PikaFlexRecipe.ValidateIdentity(request.Snapshot, recipe, request.Refinement is null);
-        H3PtdRecipe.ValidateIdentity(request.Snapshot, recipe, request.Refinement is null);
+        ValidateWeights(request, recipe);
         return request with { Recipe = recipe };
+    }
+
+    private static void ValidateWeights(AiVideoJobRequest request, H3GenerationRecipe recipe)
+    {
+        H3AcceleratedCheckpoints.ValidateIdentity(request.Snapshot, recipe);
+        H3EulerAdapter.ValidateIdentity(request.Snapshot, recipe, request.Refinement is null);
+        H3PikaFlexRecipe.ValidateIdentity(request.Snapshot, recipe, request.Refinement is null);
     }
 
     // The request already owns snapshots and prepared media. Include the effective refinement
@@ -55,7 +63,7 @@ public static class H3GenerationRecipes
         List<H3ModelIdentity> models = [new("diffusion_models", s.Settings.Model), new("text_encoders", s.Settings.Encoder),
             new("vae", s.Settings.VideoVae), new("vae", s.Settings.AudioVae)];
         if (request.Refinement is null && (s.Preset?.Checkpoint ?? s.Sampling?.Lora) is { } checkpoint)
-            models.Add(new(s.Preset?.Key == "pdd" ? "pdd_acc" : s.Preset?.Key == H3PtdRecipe.Key ? "ptd" : "loras", checkpoint));
+            models.Add(new(s.Preset?.Key == "pdd" ? "pdd_acc" : s.Preset?.Key == "ptd-refasym6" ? "ptd" : "loras", checkpoint));
         foreach (var lora in s.AppliedLoras ?? []) models.Add(new("loras", lora.Reference.FileName));
         if (request.Refinement is { } refine) models.Add(new("latent_upscale_models", refine.Upscaler));
         else if (s.PreviewUpscale is { } upscale) models.Add(new("latent_upscale_models", upscale.Checkpoint));
@@ -65,10 +73,7 @@ public static class H3GenerationRecipes
     public static void Validate(AiVideoJobRequest request)
     {
         if (request.Recipe is not { } recipe) return; // Historical records have no recipe envelope.
-        H3AcceleratedCheckpoints.ValidateIdentity(request.Snapshot, recipe);
-        H3SmdRecipe.ValidateIdentity(request.Snapshot, recipe, request.Refinement is null);
-        H3PikaFlexRecipe.ValidateIdentity(request.Snapshot, recipe, request.Refinement is null);
-        H3PtdRecipe.ValidateIdentity(request.Snapshot, recipe, request.Refinement is null);
+        if (H3Presets.UnavailableIssue(request.Snapshot) is null) ValidateWeights(request, recipe);
         if (recipe.Version != Version || Hash(Parameters(request)) != Hash(recipe.Parameters) ||
             recipe.Fingerprint != Fingerprint(recipe.Parameters, recipe.Models, recipe.Runtime, recipe.ProbeAvailable) ||
             !Models(request).Select(m => (m.Category, m.FileName)).SequenceEqual(recipe.Models.Select(m => (m.Category, m.FileName))) ||

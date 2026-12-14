@@ -1,4 +1,5 @@
 using lumibelle.Models;
+using lumibelle.Services.Assets;
 
 namespace lumibelle.Services.Shots;
 
@@ -87,18 +88,18 @@ public static class H3Requirements
     public static readonly H3Requirement TurboLora = new("turbo4-lora", H3RequirementKind.File, "Turbo 4-step LoRA", "models/loras", [
         new("minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors", ComfyOrg + "loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
             "Use the ref2v file; the fl2v LoRAs beside it belong to a different workflow.") { Size = "2 GB", Format = "bf16", Tags = [] }]);
-    public static readonly H3Requirement TenErosCompact = new("10eros-compact-model", H3RequirementKind.File, "10Eros Beta7 Compact checkpoint", "models/diffusion_models", [
-        new(H3AcceleratedCheckpoints.CompactFile, "https://huggingface.co/LokkenJP/TenEros_Max_optimized_learned/blob/8ac39ba42f1b8229141223028b50c5d164647222/" + H3AcceleratedCheckpoints.CompactFile,
-            "Complete checkpoint with embedded Turbo. Select it for the 10Eros Compact preset; Standard uses your ordinary H3 model. File size is not runtime VRAM.")
-        { Size = "14.65 GB", Format = "Mixed W4/W6/INT8", Tags = [new("Native ComfyUI", "Requires mixed W4/W6/INT8 quantization, VSA and Comfy Kitchen nodes.")] }]);
-    public static readonly H3Requirement SmdBase = new("smd-base-model", H3RequirementKind.File, "SMD pruned INT8 Ref2VA base", "models/diffusion_models", [
-        new(H3SmdRecipe.BaseFile, ComfyOrg + "diffusion_models/" + H3SmdRecipe.BaseFile,
-            "SMD uses this separately selected base; Standard keeps the ordinary H3 model selection. Published contents are verified at capture.") { Size = "21 GB", Format = "int8" }]);
-    public static readonly H3Requirement SmdAdapter = new("smd-adapter", H3RequirementKind.File, "SMD Ref2VA 4-step adapter", "models/loras", [
-        new(H3SmdRecipe.AdapterFile, "https://huggingface.co/zjwfufu/SMD-MiniMax-H3-Ref2VA-4step-ComfyUI/blob/9544cef6ca00bcedb34a7139032634c4558ed4f8/" + H3SmdRecipe.AdapterFile,
-            "Use strength 1 with the published four-step fixed-sigma recipe. Do not stack other acceleration adapters.") { Size = "1.96 GB", Format = "bf16" }]);
+    public static readonly H3Requirement TenErosCompact = new("10eros-compact-model", H3RequirementKind.File, "10Eros Compact checkpoint", "models/diffusion_models", [
+        new(H3AcceleratedCheckpoints.CompactV1File, "https://huggingface.co/LokkenJP/TenEros_Max_optimized_learned/blob/f0a3a48b628aa1f5ab2e05d95ff0492226ef063e/" + H3AcceleratedCheckpoints.CompactV1File,
+            "ErosMax v1 Compact with embedded Turbo. Uses eight LCM/simple steps and the published first-pass attention settings.")
+        { Size = "14.50 GB", Format = "Mixed W4/W6/INT8", Tags = [new("Native ComfyUI", "Requires mixed W4/W6/INT8 quantization, VSA and Comfy Kitchen nodes.")] }]);
+    private const string OrthfixSource = "https://huggingface.co/LokkenJP/TenEros_Max_optimized_learned/blob/fc341b1cf713348e3421a32dd1ad369b8332a5d6/";
+    public static readonly H3Requirement Orthfix = new("orthfix-model", H3RequirementKind.File, "ErosMax Orthfix checkpoint", "models/diffusion_models", [
+        new(H3AcceleratedCheckpoints.OrthfixCompactFile, OrthfixSource + H3AcceleratedCheckpoints.OrthfixCompactFile)
+            { Size = "13.99 GB", Format = "Compact · W4/W6/INT8" },
+        new(H3AcceleratedCheckpoints.OrthfixHqFile, OrthfixSource + H3AcceleratedCheckpoints.OrthfixHqFile)
+            { Size = "17.92 GB", Format = "HQ · W6/INT8" }]);
     public static readonly H3Requirement PikaBase = new("pika-base-model", H3RequirementKind.File, "Pika H3 Flex pruned INT8 Ref2VA base", "models/diffusion_models", [
-        new(H3SmdRecipe.BaseFile, ComfyOrg + "diffusion_models/" + H3SmdRecipe.BaseFile,
+        new(H3Ref2VaBase.BaseFile, ComfyOrg + "diffusion_models/" + H3Ref2VaBase.BaseFile,
             "Pika H3 Flex uses this separately selected base; Standard keeps the ordinary H3 model selection. Published contents are verified at capture.") { Size = "21 GB", Format = "int8", Tags = [PikaTemplate] }]);
     public static readonly H3Requirement PikaAdapter = new("pika-adapter", H3RequirementKind.File, "Pika H3 Flex Ref2VA LoRA", "models/loras", [
         new(H3PikaFlexRecipe.AdapterFile, ComfyOrg + "loras/" + H3PikaFlexRecipe.AdapterFile,
@@ -106,26 +107,12 @@ public static class H3Requirements
     public static readonly H3Requirement FastH3 = new("fasth3-model", H3RequirementKind.File, "FastH3 OmniRef checkpoint", "models/diffusion_models", [
         new(H3AcceleratedCheckpoints.FastFile, "https://huggingface.co/FastVideo/FastH3-Omni-Comfy/blob/82eff2a6eee6c962846879f4bab52610a4df24d3/diffusion_models/" + H3AcceleratedCheckpoints.FastFile,
             "Complete Ref2VA checkpoint. Uses native VSA at 10%, Comfy Kitchen attention and no additional acceleration adapter.") { Size = "22.21 GB", Format = "int8" }]);
-    public static readonly H3Requirement PtdBase = new("ptd-base-model", H3RequirementKind.File, "PTD pruned INT8 Ref2VA base", "models/diffusion_models", [
-        new(H3SmdRecipe.BaseFile, ComfyOrg + "diffusion_models/" + H3SmdRecipe.BaseFile,
-            "PTD uses this separately selected base. The W6A8 base has a different quantized output head.") { Size = "21 GB", Format = "int8" }]);
-    public static readonly H3Requirement PtdAdapter = new("ptd-adapter", H3RequirementKind.File, "PTD + RefAsymOPD 6-step adapter", "models/ptd", [
-        new(H3PtdRecipe.AdapterFile, "https://huggingface.co/nynxz/MiniMax-H3-PTD-LoRAs/blob/fa6aea511f451a2ecad7566ed766220325f7ae91/ptd/" + H3PtdRecipe.AdapterFile,
-            "Use the six-hop Ref2VA file with corrected schedule metadata. Requires the compact loader and PTD sampler.") { Size = "4.24 GB", Format = "int8" }]);
-    public static readonly H3Requirement PtdNodes = new("ptd-nodes", H3RequirementKind.NodePack, "PTD compact nodes", "custom_nodes", [
-        new("ComfyUI-PTD-Compact", "https://github.com/Nynxz/ComfyUI-PTD-Compact/tree/" + H3PtdRecipe.PackageRevision,
-            "Includes its PTD runtime; no separate PTD pip installation is required.")]) { Node = H3PtdRecipe.NativeLoader };
     public static readonly H3Requirement LarryNodes = new("larry-nodes", H3RequirementKind.NodePack, "Larry Turbo nodes", "custom_nodes", [
         new("ComfyUI-MiniMax-H3-Turbo", "https://github.com/Larryvrh/ComfyUI-MiniMax-H3-Turbo/tree/4274783a23afcfdbea3b4876cb79effd6c510785",
             "Install it with its bundled support files.") { Tags = [Tested("4274783")] }]) { Node = "MiniMaxH3TurboLoRA" };
     public static readonly H3Requirement LarryLora = new("larry-lora", H3RequirementKind.File, "Larry LoRA", "models/loras", [
         new(H3Presets.LarryCheckpoint, "https://huggingface.co/larryvrh/MiniMax-H3-Turbo-Lora/blob/43a74557ac3f6539db8e0f2a959d03feb7a81480/minimax_h3_turbo_v4_step600_ema.safetensors")
             { Size = "0.8 GB", Tags = [new("v4 step600 EMA", "The published v4 step600 EMA checkpoint.")] }]);
-    public static readonly H3Requirement PddNodes = new("pdd-nodes", H3RequirementKind.NodePack, "PDD Acc nodes", "custom_nodes", [
-        new("ComfyUI-MiniMax-H3-PDD-Acc", "https://github.com/Jalen-Brunson/ComfyUI-MiniMax-H3-PDD-Acc/tree/311a65dd53832d8a5f8177a9d5fb923c09e35a90") { Tags = [Tested("311a65d")] }]) { Node = "MiniMaxH3PDDAccApply" };
-    public static readonly H3Requirement PddFile = new("pdd-file", H3RequirementKind.File, "PDD Ref2VA weights", "models/pdd_acc", [
-        new(H3Presets.PddCheckpoint, "https://huggingface.co/alibaba-pai/MiniMax-H3-Acc-LoRAs/blob/335001fb9e5455d68a0caa18ec2e319072150328/MiniMax-H3-Ref2VA-Acc-8Step.safetensors",
-            "Needs the PDD loader. Don't add it as a character or style LoRA.") { Size = "1.4 GB", Format = "bf16" }]);
     public static readonly H3Requirement UpscalerNodes = new("upscaler-nodes", H3RequirementKind.NodePack, "Latent upscaler nodes", "custom_nodes", [
         new("Comfyui_Minimax_h3_latent_Upscaler-Plus", "https://github.com/xmarre/Comfyui_Minimax_h3_latent_Upscaler-Plus/tree/db76324d6bbf231bebcb9d794e133ef4d4d9ee87",
             "Install only one of these two packs: they register the same node.") { Tags = [Tested("db76324"), new("Plus", "Upscaler-Plus processes the whole clip at once.")] },
@@ -140,56 +127,64 @@ public static class H3Requirements
     // What each preset needs beyond the required files.
     public static IReadOnlyList<H3Requirement> ForPreset(string key) => key switch
     {
-        H3AcceleratedCheckpoints.Fast => [FastH3], H3PtdRecipe.Key => [PtdBase, PtdAdapter, PtdNodes], H3SmdRecipe.Key => [SmdBase, SmdAdapter], H3PikaFlexRecipe.Key => [PikaBase, PikaAdapter], H3AcceleratedCheckpoints.Compact => [TenErosCompact], "turbo4" => [TurboLora], "larry" => [LarryNodes, LarryLora], "pdd" => [PddNodes, PddFile], _ => []
+        _ when H3EulerAdapter.Find(key) is { } adapter => [adapter.Base, adapter.Lora],
+        H3AcceleratedCheckpoints.Orthfix => [Orthfix],
+        H3AcceleratedCheckpoints.Fast => [FastH3], H3AcceleratedCheckpoints.Compact => [TenErosCompact],
+        H3PikaFlexRecipe.Key => [PikaBase, PikaAdapter], "turbo4" => [TurboLora], "larry" => [LarryNodes, LarryLora], _ => []
     };
     public static IReadOnlyList<H3Requirement> UpscaledPreview { get; } = [UpscalerNodes, UpscalerFile];
     public static IReadOnlyList<H3Requirement> All { get; } =
-        [.. Required, TenErosCompact, SmdBase, SmdAdapter, PikaBase, PikaAdapter, FastH3, PtdBase, PtdAdapter, PtdNodes, TurboLora, LarryNodes, LarryLora, PddNodes, PddFile, UpscalerNodes, UpscalerFile, SageNodes];
+        [.. Required, TenErosCompact, Orthfix, .. H3EulerAdapter.All.SelectMany(a => ForPreset(a.Key)),
+            PikaBase, PikaAdapter, FastH3, TurboLora, LarryNodes, LarryLora, UpscalerNodes, UpscalerFile, SageNodes];
 
     public static string? Selected(H3Requirement r, H3Settings s) => r.Id switch
     {
-        "fasth3-model" => H3AcceleratedCheckpoints.Model(s, H3AcceleratedCheckpoints.Fast), "ptd-base-model" => H3PtdRecipe.Model(s), "ptd-adapter" => H3PtdRecipe.Adapter(s),
-        "smd-base-model" => H3SmdRecipe.Model(s), "smd-adapter" => H3SmdRecipe.Adapter(s),
+        "orthfix-model" => H3AcceleratedCheckpoints.Model(s, H3AcceleratedCheckpoints.Orthfix),
+        _ when H3EulerAdapter.ForRequirement(r) is { } a => r.Id == a.Base.Id ? a.Model(s) : a.Adapter(s),
+        "fasth3-model" => H3AcceleratedCheckpoints.Model(s, H3AcceleratedCheckpoints.Fast),
         "pika-base-model" => H3PikaFlexRecipe.Model(s), "pika-adapter" => H3PikaFlexRecipe.Adapter(s),
         "10eros-compact-model" => H3AcceleratedCheckpoints.Model(s), "model" => s.Model, "encoder" => s.Encoder, "video-vae" => s.VideoVae, "audio-vae" => s.AudioVae,
         "turbo4-lora" => s.TurboLora, "larry-lora" => H3Presets.Checkpoint("larry", s),
-        "pdd-file" => H3Presets.Checkpoint("pdd", s), "upscaler-file" => s.LatentUpscaler, _ => null
+        "upscaler-file" => s.LatentUpscaler, _ => null
     };
     public static void Select(H3Requirement r, H3Settings s, string value)
     {
+        if (H3EulerAdapter.ForRequirement(r) is { } a)
+        {
+            var files = a.Read(s) ?? new H3AdapterFiles();
+            a.Write(s, r.Id == a.Base.Id ? files with { Model = value } : files with { Lora = value });
+            return;
+        }
         switch (r.Id)
         {
+            case "orthfix-model": s.OrthfixModel = value; break;
             case "fasth3-model": s.FastH3Model = value; break;
-            case "ptd-base-model": s.PtdBaseModel = value; break;
-            case "ptd-adapter": s.PtdAdapter = value; break;
-            case "smd-base-model": s.SmdBaseModel = value; break;
-            case "smd-adapter": s.SmdLora = value; break;
             case "pika-base-model": s.PikaBaseModel = value; break;
             case "pika-adapter": s.PikaLora = value; break;
             case "10eros-compact-model": s.TenErosCompactModel = value; break;
             case "model": s.Model = value; break; case "encoder": s.Encoder = value; break;
             case "video-vae": s.VideoVae = value; break; case "audio-vae": s.AudioVae = value; break;
             case "turbo4-lora": s.TurboLora = value; break;
-            case "larry-lora": s.LarryLora = value; break; case "pdd-file": s.PddCheckpoint = value; break;
+            case "larry-lora": s.LarryLora = value; break;
             case "upscaler-file": s.LatentUpscaler = value; break;
         }
     }
     // Files installed in the requirement's folder, as the ComfyUI loader lists them.
     public static IReadOnlyList<string> Installed(H3Requirement r, H3Configuration c) => r.Folder switch
     {
-        "models/diffusion_models" => c.InstalledModels, "models/text_encoders" => c.InstalledEncoders, "models/vae" => c.InstalledVaes,
-        "models/loras" => c.InstalledLoras, "models/latent_upscale_models" => c.LatentUpscalers,
-        "models/pdd_acc" => c.Presets.FirstOrDefault(p => p.Key == "pdd")?.Files ?? [],
-        "models/ptd" => c.Presets.FirstOrDefault(p => p.Key == H3PtdRecipe.Key)?.Files ?? [], _ => []
+        _ when r.Id == Orthfix.Id || r.Id == TenErosCompact.Id || H3EulerAdapter.ForRequirement(r) is not null =>
+            (r.Folder == "models/loras" ? c.InstalledLoras : c.InstalledModels).Where(f => Suggested(r, f)).ToArray(),
+        "models/diffusion_models" => c.InstalledModels.Where(f => !H3AcceleratedCheckpoints.IsBeta7File(f)).ToArray(), "models/text_encoders" => c.InstalledEncoders, "models/vae" => c.InstalledVaes,
+        "models/loras" => c.InstalledLoras.Where(f => !LoraPolicy.RetiredH3Adapter(f)).ToArray(), "models/latent_upscale_models" => c.LatentUpscalers,
+        _ => []
     };
     // Installed files whose names discovery recognizes as H3 files for this role, such as renamed Singularity builds.
     public static IReadOnlyList<string> Recognized(H3Requirement r, H3Configuration c) => r.Id switch
     {
+        _ when r.Id == Orthfix.Id || r.Id == TenErosCompact.Id || H3EulerAdapter.ForRequirement(r) is not null => Installed(r, c),
         "fasth3-model" => c.Presets.FirstOrDefault(p => p.Key == H3AcceleratedCheckpoints.Fast)?.Files ?? [],
-        "ptd-base-model" => c.InstalledModels.Where(H3SmdRecipe.IsBase).ToArray(), "ptd-adapter" => c.Presets.FirstOrDefault(p => p.Key == H3PtdRecipe.Key)?.Files ?? [],
-        "smd-base-model" => c.InstalledModels.Where(H3SmdRecipe.IsBase).ToArray(), "smd-adapter" => c.Presets.FirstOrDefault(p => p.Key == H3SmdRecipe.Key)?.Files ?? [],
-        "pika-base-model" => c.InstalledModels.Where(H3SmdRecipe.IsBase).ToArray(), "pika-adapter" => c.Presets.FirstOrDefault(p => p.Key == H3PikaFlexRecipe.Key)?.Files ?? [],
-        "10eros-compact-model" => c.Presets.FirstOrDefault(p => p.Key == H3AcceleratedCheckpoints.Compact)?.Files ?? [], "model" => c.Models, "encoder" => c.Encoders,
+        "pika-base-model" => c.InstalledModels.Where(H3Ref2VaBase.IsBase).ToArray(), "pika-adapter" => c.Presets.FirstOrDefault(p => p.Key == H3PikaFlexRecipe.Key)?.Files ?? [],
+        "model" => c.Models.Where(f => !H3AcceleratedCheckpoints.IsBeta7File(f)).ToArray(), "encoder" => c.Encoders,
         "video-vae" => c.Vaes.Where(v => v.Contains("video_vae", StringComparison.OrdinalIgnoreCase)).ToArray(),
         "audio-vae" => c.Vaes.Where(v => v.Contains("audio_vae", StringComparison.OrdinalIgnoreCase)).ToArray(),
         "turbo4-lora" => c.Loras, _ => []

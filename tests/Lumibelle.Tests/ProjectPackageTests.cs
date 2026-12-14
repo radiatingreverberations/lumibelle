@@ -96,7 +96,8 @@ public sealed partial class ProjectPackageTests
     [InlineData("standard")][InlineData("turbo8")][InlineData("larry")][InlineData("pdd")][InlineData("hyperflow")]
     public void PackagePrivacyKeepsOnlyTheSelectedAccelerator(string key)
     {
-        var snapshot = Snapshot(Guid.NewGuid(), key);
+        var snapshot = Snapshot(Guid.NewGuid(), "standard");
+        snapshot.Shot.GenerationPreset = key;
         var source = snapshot.Settings;
         source.TurboLora = key == "turbo4" ? "used.safetensors" : Secret;
         source.Turbo8StepLora = key == "turbo8" ? "used.safetensors" : Secret;
@@ -104,7 +105,12 @@ public sealed partial class ProjectPackageTests
         source.PddCheckpoint = key == "pdd" ? "used.safetensors" : Secret;
         source.HyperFlowLora = key == "hyperflow" ? H3HyperFlow.DefaultCheckpoint : Secret;
         // Retired presets stay in older takes, so packages must still clean them.
-        snapshot = snapshot with { Preset = H3Presets.Capture(snapshot.Shot, source, historical: H3Presets.Retired(key)), Sampling = H3Policy.Sampling(snapshot.Shot, source) };
+        var file = key switch { "turbo8" => source.Turbo8StepLora, "pdd" => source.PddCheckpoint, "hyperflow" => source.HyperFlowLora, _ => null };
+        snapshot = snapshot with {
+            Fingerprint = H3Policy.Fingerprint(snapshot.Shot),
+            Preset = file is null ? H3Presets.Capture(snapshot.Shot, source) : new("h3-presets-v1", key, file, JsonSerializer.SerializeToElement(new { })),
+            Sampling = file is null ? H3Policy.Sampling(snapshot.Shot, source) : new("legacy", 8, "euler", "simple", 12, 3, file, 1)
+        };
         var cleaned = new ProjectPackagePrivacy().Clean(snapshot);
         Assert.DoesNotContain(Secret, JsonSerializer.Serialize(cleaned, AtomicJsonFile.Options));
         Assert.Equal(snapshot.Preset!.Checkpoint, cleaned.Preset!.Checkpoint);
@@ -469,7 +475,7 @@ public sealed partial class ProjectPackageTests
     {
         var shot = Ready(); shot.GenerationPreset = key; shot.SaveLosslessFrames = lossless; var settings = new H3Settings(); var size = VideoResolutions.Size(shot);
         return new(project, 1, shot, H3Policy.Compile(shot), H3Policy.Fingerprint(shot), "http://localhost:8188", settings, size.Width, size.Height, H3Policy.Frames(1), H3Policy.Profile) {
-            Preset = H3Presets.Capture(shot, settings, historical: H3Presets.Retired(key)), Sampling = H3Policy.Sampling(shot, settings), OutputPolicy = new(lossless),
+            Preset = H3Presets.Capture(shot, settings), Sampling = H3Policy.Sampling(shot, settings), OutputPolicy = new(lossless),
             Performance = H3Performance.Capture(H3Presets.NewPerformance(settings)) };
     }
     private static async Task<byte[]> TensorPackage(VideoSnapshot snapshot)

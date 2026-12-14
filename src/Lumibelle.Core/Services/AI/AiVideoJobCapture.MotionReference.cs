@@ -16,7 +16,7 @@ public sealed partial class AiVideoJobCapture
         _ = H3Presets.Capture(shot, configured.H3);
         var loras = H3Loras.Selections(shot).Any(l => l.Enabled && l.Strength != 0)
             ? H3Loras.Capture(shot, configured, (await preferences.LoadAsync(project, ct)).LoraVisibility, check?.OptionalLoras) : null;
-        return options with { Generation = new(AiProviderRegistry.NormalizeComfyUrl(configured.ComfyUrl), ShotCopy.Of(configured.H3), loras) };
+        return options with { Generation = new(AiProviderRegistry.NormalizeComfyUrl(configured.ComfyUrl), H3AcceleratedCheckpoints.PinCompact(options.GenerationPreset, ShotCopy.Of(configured.H3)), loras) };
     }
 
     public async Task<MotionReferenceDraft> PrepareMotionReferenceAsync(Guid projectId, Guid takeId, CancellationToken ct = default, IProgress<VideoPreparationProgress>? progress = null)

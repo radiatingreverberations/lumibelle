@@ -10,7 +10,7 @@ namespace Lumibelle.Tests;
 public sealed partial class ShotTests
 {
     // Explicit opt-in: real generations of one prompt and seed with each preset, to compare speed and look.
-    // LUMIBELLE_LIVE_PRESETS lists preset keys (default: Pika H3 Flex, SMD and Standard); the server must be idle.
+    // LUMIBELLE_LIVE_PRESETS lists preset keys (default: Pika H3 Flex and Standard); the server must be idle.
     [Fact]
     public async Task LivePresetsRenderTheSamePromptForComparison()
     {
@@ -25,7 +25,7 @@ public sealed partial class ShotTests
             var saved = JsonDocument.Parse(await File.ReadAllTextAsync(file, _ct)).RootElement;
             settings = (saved.TryGetProperty("settings", out var inner) ? inner : saved).GetProperty("h3").Deserialize<H3Settings>(AtomicJsonFile.Options)!;
         }
-        var keys = (Environment.GetEnvironmentVariable("LUMIBELLE_LIVE_PRESETS") ?? $"{H3PikaFlexRecipe.Key},{H3SmdRecipe.Key},standard").Split(',', StringSplitOptions.TrimEntries);
+        var keys = (Environment.GetEnvironmentVariable("LUMIBELLE_LIVE_PRESETS") ?? $"{H3PikaFlexRecipe.Key},standard").Split(',', StringSplitOptions.TrimEntries);
         var root = await http.GetFromJsonAsync<JsonElement>("object_info", _ct);
         var check = ComfyH3Video.Inspect(root, settings);
         var shot = Ready(); shot.Duration = 5; shot.SaveLosslessFrames = false;
@@ -38,10 +38,10 @@ public sealed partial class ShotTests
         {
             Assert.Null(check.Presets.Single(p => p.Key == key).Issue);
             var presetShot = shot with { GenerationPreset = key, Turbo = key == "turbo4" };
-            var snapshot = H3PikaFlexRecipe.Effective(H3SmdRecipe.Effective(Snapshot(Guid.NewGuid(), presetShot) with {
-                Settings = settings, ComfyUrl = url, Width = 608, Height = 352, OutputPolicy = new(false),
+            var snapshot = Snapshot(Guid.NewGuid(), presetShot) with {
+                Settings = settings with { Model = H3Presets.Model(key, settings) }, ComfyUrl = url, Width = 608, Height = 352, OutputPolicy = new(false),
                 Preset = H3Presets.Capture(presetShot, settings), Sampling = H3Policy.Sampling(presetShot, settings),
-                Performance = H3Performance.Capture(settings.Performance) }));
+                Performance = H3Performance.Capture(H3Presets.NewPerformance(settings)) };
             var graph = ComfyH3Video.BuildWorkflow(snapshot, seed, Guid.NewGuid().ToString("D"), []);
             var evidence = Path.Combine(output, key); Directory.CreateDirectory(evidence);
             await AtomicJsonFile.WriteAsync(Path.Combine(evidence, "workflow.json"), graph, _ct);

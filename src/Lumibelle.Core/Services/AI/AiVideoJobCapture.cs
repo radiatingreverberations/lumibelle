@@ -59,6 +59,7 @@ public sealed partial class AiVideoJobCapture(IShotStore shots, IScriptStore scr
         var batch = AiBatchDefinition.Create(id, count, seed);
         H3Policy.Validate(shot, true, requireScene: false);
         var configured = ShotCopy.Of(await settings.LoadAsync(ct));
+        if (H3Presets.UnavailableIssue(H3Presets.Key(shot), configured.H3) is { } unavailable) throw new WorkspaceStoreException(unavailable);
         var capability = await generator.CheckAsync(configured, ct);
         if (!capability.Ready(shot)) throw new WorkspaceStoreException(capability.Issue(shot));
         var loras = H3Loras.Selections(shot).Any(l => l.Enabled && l.Strength != 0)
@@ -130,6 +131,7 @@ public sealed partial class AiVideoJobCapture(IShotStore shots, IScriptStore scr
     {
         var document = await shots.LoadAsync(projectId, ct);
         var take = ShotCopy.Of(document.Takes.SingleOrDefault(t => t.Id == takeId) ?? throw new WorkspaceStoreException("The source take is unavailable. Restore it before refining."));
+        H3Presets.RequireAvailable(take.Snapshot);
         if (take.RefinementPackage is null) throw new WorkspaceStoreException(TakeDisplay.NoLatents);
         AiVideoJobRequest source;
         if (take.RetainedSource is { } retained) source = new(2, take.RunId, take.Snapshot, ShotCopy.Of(retained.Inputs)) { Refinement = take.Refinement };
@@ -185,11 +187,12 @@ public static class AiVideoJobPolicy
             !Enum.IsDefined(kind) || Path.GetExtension(file) != Extension(kind)) throw new WorkspaceStoreException("Invalid captured video input file.");
     }
     public static string Extension(VideoInputKind kind) => kind == VideoInputKind.Video ? ".mp4" : kind is VideoInputKind.Image or VideoInputKind.StartFrame ? ".png" : ".wav";
-    public static void Validate(AiVideoJobRequest r)
+    public static void Validate(AiVideoJobRequest r, bool historical = false)
     {
         if (r.Version is not (1 or 2 or 3 or 4) || r.BatchId == Guid.Empty || r.Snapshot is null || r.Inputs is null || r.Inputs.Any(i => i is null) ||
             r.Snapshot.ProjectId == Guid.Empty || r.Snapshot.Shot is null || r.Snapshot.Settings is null)
             throw new WorkspaceStoreException("Invalid queued video request.");
+        if (!historical) H3Presets.RequireAvailable(r.Snapshot);
         H3GenerationRecipes.Validate(r);
         var s = r.Snapshot;
         if (r.OutputTrim is { } trim) {
@@ -234,7 +237,7 @@ public static class AiVideoJobPolicy
         // A refinement encodes the prompt and references again at the new size, so it carries the source's prepared inputs.
         if (r.Refinement is { } refinement)
         {
-            RefinementPolicy.Validate(refinement, s);
+            RefinementPolicy.Validate(refinement, s, historical);
             if (s.PreviewUpscale is not null || s.RegenerationSource is not null) throw new WorkspaceStoreException("Invalid captured refinement context.");
         }
         var size = s.Motion is not null ? (Width: s.Width, Height: s.Height) : s.Reel is { } reel ? VideoResolutions.Size(reel.Recipe) : VideoResolutions.Size(s.Shot);
@@ -243,7 +246,8 @@ public static class AiVideoJobPolicy
         var fingerprint = s.Reel is { } reelContext ? VideoResolutions.Fingerprint(reelContext.Recipe) : H3Policy.Fingerprint(s.Shot);
         if (s.ReferenceGuidance is null || s.Appearances is null || !ValidPrompt(s) || s.Fingerprint != fingerprint ||
             s.FrameCount != H3Policy.Frames(s.Shot.Duration!.Value) ||
-            (s.Width, s.Height) != (size.Width, size.Height) || s.Sampling != H3Policy.Sampling(s.Shot, s.Settings) ||
+            (s.Width, s.Height) != (size.Width, size.Height) ||
+            H3Presets.UnavailableIssue(s) is null && s.Sampling != H3Policy.Sampling(s.Shot, s.Settings) ||
             r.Version == 1 && s.Shot.Videos.Count != 0 ||
             !r.Inputs.Select(i => (i.EffectiveKind, i.VideoIndex)).SequenceEqual(ReferenceVideos.InputOrder(s.Shot)) ||
             r.Inputs.Any(i => i.Audio != (i.EffectiveKind is VideoInputKind.Audio or VideoInputKind.VideoSoundtrack)) ||

@@ -32,7 +32,7 @@ public sealed partial class ComfyH3Video(IHttpClientFactory clients, IComfyExecu
     {
         ["1"] = new(GenerationPhase.Preparing, "Loading H3…"), ["2"] = new(GenerationPhase.Preparing, "Loading H3 encoder…"),
         ["5"] = new(GenerationPhase.Preparing, "Conditioning references…"), ["61"] = new(GenerationPhase.Preparing, "Anchoring the starting frame…"), ["10"] = new(GenerationPhase.Generating, "Generating video and audio…", "Sampling H3", "steps", "sampling"),
-        ["50"] = new(GenerationPhase.Preparing, "Preparing PDD sampling…"), ["51"] = new(GenerationPhase.Preparing, "Preparing generation preset…"),
+        ["51"] = new(GenerationPhase.Preparing, "Preparing generation preset…"),
         ["11"] = new(GenerationPhase.Finalizing, "Decoding video…"), ["12"] = new(GenerationPhase.Finalizing, "Decoding audio…"),
         ["14"] = new(GenerationPhase.Finalizing, "Encoding MP4…"), ["15"] = new(GenerationPhase.Finalizing, "Saving lossless frames…"),
         ["21"] = new(GenerationPhase.Finalizing, "Saving refinement data…"), ["30"] = new(GenerationPhase.Preparing, "Loading the take…"),
@@ -177,7 +177,7 @@ public sealed partial class ComfyH3Video(IHttpClientFactory clients, IComfyExecu
         var refinement = InspectRefinement(root, standardIssue ?? archiveIssue, previewUpscaling);
         var performance = H3Performance.Inspect(root);
         return new(standardIssue is null, turboIssue is null, message, models, encoders, vaes, loras)
-        { DiscoverySucceeded = true, Presets = H3Presets.Inspect(root, s, baseIssue, standardIssue, turboIssue, turbo8Issue, sharedIssue),
+        { DiscoverySucceeded = true, Presets = H3Presets.Inspect(root, s, baseIssue, standardIssue, turboIssue, sharedIssue),
             VideoReferenceIssue = SupportsVideoReferences(root)
                 ? null : "Update ComfyUI to enable LoadVideo, GetVideoComponents, and H3 reference video/audio inputs, then refresh Video models.",
             RefModIssue = ComfyRefModClient.Inspect(root),
@@ -321,6 +321,7 @@ public sealed partial class ComfyH3Video(IHttpClientFactory clients, IComfyExecu
     }
     public async Task<string> SubmitAsync(VideoRun run, VideoCandidate candidate, CancellationToken ct)
     {
+        H3Presets.RequireAvailable(run.Snapshot);
         var directory = await shots.RunDirectoryAsync(run.Snapshot.ProjectId, run.Id, ct);
         var check = await CheckAsync(new() { ComfyUrl = run.Snapshot.ExecutionComfyUrl,
             H3 = run.Snapshot.Settings with { LatentUpscaler = run.Refinement?.Upscaler ?? run.Snapshot.Settings.LatentUpscaler,
@@ -388,6 +389,7 @@ public sealed partial class ComfyH3Video(IHttpClientFactory clients, IComfyExecu
         H3Policy.Validate(s.Shot, true, requireScene: false, motionContext: s.Motion is not null);
         H3Policy.ValidateSettings(s.Settings);
         H3Performance.Validate(s.Performance);
+        H3Presets.RequireAvailable(s);
         H3Presets.Validate(s);
         H3Loras.ValidateSnapshot(s);
         MotionReferencePolicy.Validate(s);
@@ -445,20 +447,19 @@ public sealed partial class ComfyH3Video(IHttpClientFactory clients, IComfyExecu
         }
         // A refinement pass always uses Standard sampling, whatever preset made the take.
         var key = refine is null ? H3Presets.Key(s.Shot) : "standard";
-        if (H3Presets.Retired(key)) throw new WorkspaceStoreException(H3Presets.RemovedIssue(key));
         var model = H3PresetGraph.Adapters(key, s.Settings, sampling, "1", Node);
         model = LoraPolicy.AddNodes(nodes, model, H3Loras.Applied(s));
         var scheduleModel = "1";
         if (H3AcceleratedCheckpoints.Full(key)) {
-            if (s.Settings.Model != H3AcceleratedCheckpoints.Model(s.Settings, key)) throw new WorkspaceStoreException("Capture this preset's selected checkpoint before submission.");
+            if (!H3AcceleratedCheckpoints.Matches(s.Settings.Model, key) || s.Settings.Model != H3AcceleratedCheckpoints.Model(s.Settings, key)) throw new WorkspaceStoreException("Capture this preset's selected checkpoint before submission.");
             model = H3AcceleratedCheckpoints.Apply(model, Node, key); scheduleModel = "18";
         } else model = H3Performance.Apply(performance, model, Node, refine is null ? "" : "refine-attention-");
         if (key == "larry") scheduleModel = model;
         Node("6", "BasicGuider", new { model = Link(model), conditioning = Link(guided) });
         Node("7", "RandomNoise", new { noise_seed = seed });
-        H3PresetGraph.Sampler(key, refine is null ? sampling.Sampler : "res_multistep", model, Node);
+        H3PresetGraph.Sampler(key, refine is null ? sampling.Sampler : "res_multistep", Node);
         if (refine is not null) Node("9", "BasicScheduler", new { model = Link(scheduleModel), scheduler = "simple", steps = refine.Refinement.Steps, denoise = refine.Refinement.Denoise });
-        else H3PresetGraph.Schedule(key, sampling, model, scheduleModel, Node);
+        else H3PresetGraph.Schedule(key, sampling, scheduleModel, Node);
         var source = motionLatent ?? Link("5", latent);
         if (refine is { Refinement: var r })
         {
@@ -472,7 +473,7 @@ public sealed partial class ComfyH3Video(IHttpClientFactory clients, IComfyExecu
             } else Node("33", "LTXVConcatAVLatent", new { video_latent = Link("32"), audio_latent = Link("31") });
             source = Link("33");
         }
-        var sigmas = H3PresetGraph.Sigmas(key);
+        var sigmas = Link("9");
         H3GenerationRecipes.CheckNativeRequest(recipe);
         Node("10", "SamplerCustomAdvanced", new { noise = Link("7"), guider = Link("6"), sampler = Link("8"), sigmas, latent_image = source });
         var output = H3PreviewUpscaling.Apply(s, Node);

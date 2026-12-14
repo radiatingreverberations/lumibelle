@@ -13,11 +13,11 @@ public sealed partial class ShotTests
     public void PikaFlexFollowsComfyTemplateOnItsOwnBaseWithOptionalLorasAfterTheAdapter()
     {
         var ordinary = PresetSnapshot(H3PikaFlexRecipe.Key);
-        ordinary.Settings.Model = H3AcceleratedCheckpoints.CompactFile;
-        // Like SMD, the base is selected separately from the ordinary H3 model.
+        ordinary.Settings.Model = H3AcceleratedCheckpoints.CompactV1File;
+        // The base is selected separately from the ordinary H3 model.
         H3Presets.Capture(ordinary.Shot, ordinary.Settings);
         var snapshot = WithLoras(H3PikaFlexRecipe.Effective(ordinary));
-        Assert.Equal(H3SmdRecipe.BaseFile, snapshot.Settings.Model);
+        Assert.Equal(H3Ref2VaBase.BaseFile, snapshot.Settings.Model);
         Assert.Equal(6, H3Policy.Quality(snapshot.Shot));
         Assert.Equal("Pika H3 Flex · 6 steps", H3Policy.QualityLabel(snapshot.Shot));
         var graph = JsonSerializer.SerializeToElement(ComfyH3Video.BuildWorkflow(snapshot, 42, "test", [])).GetProperty("prompt");
@@ -34,7 +34,7 @@ public sealed partial class ShotTests
         Assert.DoesNotContain(graph.EnumerateObject(), n => n.Value.GetProperty("class_type").GetString() is "MiniMaxH3SigmaShift" or "BasicScheduler");
         Assert.False(graph.TryGetProperty("16", out _));
         var identities = H3GenerationRecipes.Models(new(2, Guid.NewGuid(), snapshot, []));
-        Assert.Equal(H3SmdRecipe.BaseFile, identities[0].FileName);
+        Assert.Equal(H3Ref2VaBase.BaseFile, identities[0].FileName);
         Assert.Equal(H3PikaFlexRecipe.AdapterFile, identities.First(m => m.Category == "loras").FileName);
         Assert.Equal([H3Requirements.PikaBase, H3Requirements.PikaAdapter], H3Requirements.ForPreset(H3PikaFlexRecipe.Key));
     }
@@ -55,7 +55,7 @@ public sealed partial class ShotTests
         var snapshot = H3PikaFlexRecipe.Effective(PresetSnapshot(H3PikaFlexRecipe.Key));
         var request = new AiVideoJobRequest(2, Guid.NewGuid(), snapshot, []);
         var evidence = new H3RecipeEvidence(H3GenerationRecipes.Models(request).Select(m => m with { Bytes = 10,
-            Sha256 = m.Category == "diffusion_models" ? H3SmdRecipe.BaseHash : m.Category == "loras" ? H3PikaFlexRecipe.AdapterHash : new('A', 64) }).ToArray(),
+            Sha256 = m.Category == "diffusion_models" ? H3Ref2VaBase.BaseHash : m.Category == "loras" ? H3PikaFlexRecipe.AdapterHash : new('A', 64) }).ToArray(),
             new(new Dictionary<string, string?>(), new Dictionary<string, string?>()));
         H3GenerationRecipes.Validate(request with { Recipe = H3GenerationRecipes.Capture(request, evidence) });
         evidence = evidence with { Models = evidence.Models.Select(m => m.Category == "loras" ? m with { Sha256 = new('B', 64) } : m).ToArray() };

@@ -310,7 +310,7 @@ else
                     @if (IsH3) {
                         <fieldset class="qwen-image-options" disabled="@_composerLocked" aria-label="MiniMax H3 image settings">
                             <label for="h3-image-preset">Generation preset</label>
-                            <select id="h3-image-preset" value="@_h3Preset" @onchange="ChangeH3Preset">@foreach (var key in H3Presets.Offered) { <option value="@key">@H3Presets.ChoiceLabel(key)</option> }</select>
+                            <select id="h3-image-preset" value="@_h3Preset" @onchange="ChangeH3Preset">@foreach (var key in H3Presets.Choices(_h3Preset)) { <option value="@key" disabled="@H3Presets.Retired(key)">@H3Presets.ChoiceLabel(key)</option> }</select>
                             <p class="field-hint">@H3Presets.About(_h3Preset)</p>
                             @if (H3PresetIssue is { } presetIssue) { <p class="field-error" role="alert">@presetIssue</p> }
                         </fieldset>

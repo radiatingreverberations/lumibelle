@@ -211,36 +211,79 @@ public sealed class H3ImageTests
                     Assert.True(graph.TryGetProperty(link[0].GetString()!, out _), $"{node.Name}.{input.Name} points at a missing node");
     }
 
-    [Fact]
-    public void AnAcceleratedCheckpointRunsItsOwnRecipeLikeVideo()
+    [Theory]
+    [InlineData("fusion-lite4", 4)] [InlineData("fusion-lite8", 8)] [InlineData("pdmd4", 4)]
+    public void H3ImageAdaptersUseTheSharedShiftAndSelectedFile(string key, int steps)
+    {
+        var settings = Settings with { H3 = Settings.H3 with { Model = "other.safetensors" } };
+        var file = "sub/" + H3Presets.Checkpoint(key, settings.H3);
+        H3Requirements.Select(H3Requirements.ForPreset(key)[1], settings.H3, file);
+        var graph = Graph(ComfyH3Images.BuildWorkflow(settings, "A change", 42, 1024, 1024, ["c291cmNl"], preset: key));
+        Assert.Equal(H3Ref2VaBase.BaseFile, Inputs(graph, "1").GetProperty("unet_name").GetString());
+        Assert.Equal(file, Inputs(graph, "preset-adapter").GetProperty("lora_name").GetString());
+        Assert.Equal("preset-shift", Inputs(graph, "9").GetProperty("model")[0].GetString());
+        Assert.Equal(steps, Inputs(graph, "9").GetProperty("steps").GetInt32());
+        Assert.Equal("euler", Inputs(graph, "8").GetProperty("sampler_name").GetString());
+    }
+
+    [Theory]
+    [InlineData(H3AcceleratedCheckpoints.OrthfixCompactFile)] [InlineData(H3AcceleratedCheckpoints.OrthfixHqFile)]
+    public void OrthfixImagesUseTheSelectedCheckpointAndSla(string file)
+    {
+        var settings = Settings with { H3 = Settings.H3 with { OrthfixModel = file } };
+        var graph = Graph(ComfyH3Images.BuildWorkflow(settings, "A change", 42, 1024, 1024, ["c291cmNl"], preset: "erosmax-orthfix"));
+        Assert.Equal(file, Inputs(graph, "1").GetProperty("unet_name").GetString());
+        Assert.Equal("sla", Inputs(graph, "orthfix-sla").GetProperty("selection").GetString());
+        Assert.Equal("lcm", Inputs(graph, "8").GetProperty("sampler_name").GetString());
+    }
+
+    [Theory]
+    [InlineData(null, "lcm")]
+    [InlineData(H3AcceleratedCheckpoints.CompactV1File, "lcm")]
+    public void AnAcceleratedCheckpointRunsItsOwnRecipeLikeVideo(string? model, string sampler)
     {
         var preset = H3AcceleratedCheckpoints.Compact;
-        var graph = Graph(ComfyH3Images.BuildWorkflow(Settings, "A change", 42, 1024, 1024, ["c291cmNl"], preset: preset));
-        Assert.Equal(H3AcceleratedCheckpoints.CompactFile, Inputs(graph, "1").GetProperty("unet_name").GetString());
+        var settings = Settings with { H3 = Settings.H3 with { TenErosCompactModel = model } };
+        var graph = Graph(ComfyH3Images.BuildWorkflow(settings, "A change", 42, 1024, 1024, ["c291cmNl"], preset: preset));
+        Assert.Equal(model ?? H3AcceleratedCheckpoints.CompactV1File, Inputs(graph, "1").GetProperty("unet_name").GetString());
         Assert.Equal("MiniMaxH3SigmaShift", Type(graph, "18"));
         Assert.Equal("compact-attention", Inputs(graph, "6").GetProperty("model")[0].GetString());
         Assert.Equal("18", Inputs(graph, "9").GetProperty("model")[0].GetString());
         Assert.Equal(8, Inputs(graph, "9").GetProperty("steps").GetInt32());
-        Assert.Equal("euler", Inputs(graph, "8").GetProperty("sampler_name").GetString());
+        Assert.Equal(sampler, Inputs(graph, "8").GetProperty("sampler_name").GetString());
     }
 
     [Fact]
     public void APresetsOwnModelIgnoresTheVideoModelSelection()
     {
-        var baked = Settings with { H3 = Settings.H3 with { Model = H3AcceleratedCheckpoints.CompactFile } };
+        var baked = Settings with { H3 = Settings.H3 with { Model = H3AcceleratedCheckpoints.CompactV1File } };
         Assert.Throws<AiGenerationException>(() => ComfyH3Images.BuildWorkflow(baked, "A change", 42, 1024, 1024, ["c291cmNl"]));
         var graph = Graph(ComfyH3Images.BuildWorkflow(baked, "A change", 42, 1024, 1024, ["c291cmNl"], preset: H3AcceleratedCheckpoints.Compact));
-        Assert.Equal(H3AcceleratedCheckpoints.CompactFile, Inputs(graph, "1").GetProperty("unet_name").GetString());
+        Assert.Equal(H3AcceleratedCheckpoints.CompactV1File, Inputs(graph, "1").GetProperty("unet_name").GetString());
+    }
+
+    [Fact]
+    public void ImageRetriesRequireAnExplicitSupportedCompactCheckpoint()
+    {
+        var old = Request(preset: H3AcceleratedCheckpoints.Compact);
+        Assert.Equal(H3AcceleratedCheckpoints.Beta7Issue, Assert.Throws<AiGenerationException>(() => AiImageJobPolicy.Validate(old)).Message);
+        var pinned = H3AcceleratedCheckpoints.PinCompact(H3AcceleratedCheckpoints.Compact, old.Settings.H3);
+        Assert.Null(old.Settings.H3.TenErosCompactModel);
+        Assert.Equal(H3AcceleratedCheckpoints.CompactV1File, pinned.TenErosCompactModel);
+        AiImageJobPolicy.Validate(old with { Settings = old.Settings with { H3 = pinned } });
+        var beta = old.Settings with { H3 = pinned with { TenErosCompactModel = "old/" + H3AcceleratedCheckpoints.Beta7File } };
+        Assert.Equal(H3AcceleratedCheckpoints.Beta7Issue, Assert.Throws<AiGenerationException>(() =>
+            ComfyH3Images.BuildWorkflow(beta, "A change", 42, 1024, 1024, ["c291cmNl"], preset: H3AcceleratedCheckpoints.Compact)).Message);
     }
 
     [Fact]
     public void ThePresetIsRecordedPerImage()
     {
         var metadata = AiImageJobPolicy.Metadata(Request(preset: H3AcceleratedCheckpoints.Compact), Guid.NewGuid(), new(Guid.NewGuid(), 1, 7));
-        Assert.Equal(H3AcceleratedCheckpoints.CompactFile, metadata.DiffusionModel);
+        Assert.Equal(H3AcceleratedCheckpoints.CompactV1File, metadata.DiffusionModel);
         Assert.Equal(8, metadata.Steps);
         Assert.Equal(H3AcceleratedCheckpoints.Compact, metadata.H3Image!.Preset);
-        Assert.Equal("euler", metadata.H3Image.Sampler);
+        Assert.Equal("lcm", metadata.H3Image.Sampler);
         Assert.False(H3ImagePolicy.InvalidMetadata(metadata, 1024, 1024));
         var pika = AiImageJobPolicy.Metadata(Request(preset: H3PikaFlexRecipe.Key), Guid.NewGuid(), new(Guid.NewGuid(), 1, 7));
         Assert.Equal(H3PikaFlexRecipe.Adapter(Settings.H3), pika.H3Image!.Checkpoint);
@@ -249,6 +292,9 @@ public sealed class H3ImageTests
     [Theory]
     [InlineData("nope", "supported")]
     [InlineData("turbo8", "removed")]
+    [InlineData("smd4", "removed")]
+    [InlineData("ptd-refasym6", "removed")]
+    [InlineData("pdd", "removed")]
     public void UnofferedPresetsAreRefused(string preset, string message)
     {
         Assert.Contains(message, Assert.Throws<AiGenerationException>(() => ComfyH3Images.BuildWorkflow(Settings, "A change", 42, 1024, 1024, ["c291cmNl"], preset: preset)).Message);
@@ -266,7 +312,7 @@ public sealed class H3ImageTests
         var compact = edit.H3Presets.Single(p => p.Key == H3AcceleratedCheckpoints.Compact).Issue;
         Assert.NotNull(compact);
         // The pointer to Video models belongs only to a problem with the model selected there.
-        Assert.DoesNotContain("use the model selected", edit.H3Presets.Single(p => p.Key == "pdd").Issue);
+        Assert.DoesNotContain("use the model selected", edit.H3Presets.Single(p => p.Key == "larry").Issue);
         var missing = ComfyH3Images.CheckEditCatalog(Catalog(), Settings with { H3 = Settings.H3 with { Model = "absent.safetensors" } });
         Assert.Contains("use the model selected", missing.H3Presets.Single(p => p.Key == H3ImagePolicy.StandardPreset).Issue);
         var check = ComfyH3Images.CheckCatalog(catalog, Settings, true, H3AcceleratedCheckpoints.Compact);

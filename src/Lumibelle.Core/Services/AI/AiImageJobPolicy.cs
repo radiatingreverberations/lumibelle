@@ -1,5 +1,6 @@
 using lumibelle.Models;
 using lumibelle.Services.Assets;
+using lumibelle.Services.Shots;
 
 namespace lumibelle.Services.AI;
 
@@ -46,9 +47,10 @@ internal static class AiImageJobPolicy
             throw new AiGenerationException("Capture the MOSS-Image settings and choose an edit LoRA before editing.");
         if (request.Workflow == ImageWorkflow.MiniMaxH3)
         {
-            lumibelle.Services.Shots.H3Policy.ValidateSettings(request.Settings.H3);
+            H3Policy.ValidateSettings(request.Settings.H3);
             if (request.Edit is null) throw new AiGenerationException(H3ImagePolicy.EditOnlyMessage);
-            if (H3ImagePolicy.PresetIssue(H3ImagePolicy.Preset(request.Edit)) is { } presetIssue) throw new AiGenerationException(presetIssue);
+            var preset = H3ImagePolicy.Preset(request.Edit);
+            if ((H3ImagePolicy.PresetIssue(preset) ?? H3AcceleratedCheckpoints.CapturedSettingsIssue(preset, request.Settings.H3)) is { } presetIssue) throw new AiGenerationException(presetIssue);
         }
         else if (request.Edit?.H3Preset is not null) throw new AiGenerationException("A MiniMax H3 preset only applies to the MiniMax H3 workflow.");
         if (request.Workflow == ImageWorkflow.MiniMaxH3Image && request.Settings.MiniMaxH3Image is null)

@@ -13,7 +13,7 @@ public partial class ProductionStudio
     private bool _bulkGenerateBusy;
     private string? _bulkGenerateError;
     private string? _bulkGenerateMessage;
-    private string _bulkGeneratePreset = H3Presets.Keys.FirstOrDefault() ?? "standard";
+    private string _bulkGeneratePreset = "standard";
     private string _bulkGenerateResolution = "current";
     private int _bulkGenerateTakeCount = 1;
     private HashSet<Guid> _bulkGenerateSelected = [];
@@ -32,7 +32,7 @@ public partial class ProductionStudio
         _bulkGenerateError = null;
         _bulkGenerateMessage = null;
         _bulkGenerateOpen = true;
-        _bulkGeneratePreset = Current?.Shot is { } current ? H3Presets.Key(current) : H3Presets.Keys.FirstOrDefault() ?? "standard";
+        _bulkGeneratePreset = Current?.Shot is { } current ? H3Presets.Key(current) : "standard";
         _bulkGenerateResolution = Current?.Shot is { UpscalePreview: true } ? "upscaled" : Current?.Shot is { } currentShot ? VideoResolutions.Key(VideoResolutions.Selected(currentShot)) : "current";
         _bulkGenerateTakeCount = Current?.TakeCount is > 0 and <= 4 ? Current.TakeCount : 1;
         _bulkGenerateSelected = _bulkGenerateTargets.Where(t => t.Eligible).Select(t => t.ShotId).ToHashSet();
@@ -56,6 +56,7 @@ public partial class ProductionStudio
     private async Task QueueBulkGenerateAsync()
     {
         if (_bulkGenerateBusy) return;
+        if (_bulkGeneratePending.Count == 0 && H3Presets.Retired(_bulkGeneratePreset)) { _bulkGenerateError = H3Presets.RemovedIssue(_bulkGeneratePreset); return; }
         var selected = _bulkGenerateSelected.ToHashSet();
         if (selected.Count == 0)
         {

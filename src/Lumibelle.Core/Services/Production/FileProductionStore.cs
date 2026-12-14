@@ -56,7 +56,6 @@ public sealed partial class FileProductionStore(ProjectFiles files, IShotStore s
                 (library.Setups.SingleOrDefault(s => s.Id == c.GenerationSetupId)
                     ?? throw new WorkspaceStoreException("A global generation setup is missing. Your saved shot settings have been retained.")).Apply(c);
         }
-        foreach (var composition in d.Compositions) H3PresetMigrations.Apply(composition.Shot);
         return d;
     }
     // Compositions read only the current shots; loading the whole shot document copied every take.
@@ -99,7 +98,6 @@ public sealed partial class FileProductionStore(ProjectFiles files, IShotStore s
     public async Task<ProductionDocument> SaveAsync(Guid project, ProductionComposition composition, long expectedVersion, CancellationToken ct = default)
     {
         var c = composition.Copy();
-        H3PresetMigrations.Apply(c.Shot);
         if (c.OutputOverrides is { } output && (output.TakeCount is < 1 or > 4 ||
             output.Resolution is { } resolution && !Enum.IsDefined(resolution) ||
             output.UpscalePreview && output.Resolution != VideoResolution.Preview))
