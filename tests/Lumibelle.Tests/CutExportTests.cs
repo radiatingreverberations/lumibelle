@@ -60,6 +60,79 @@ public sealed partial class ShotTests
         ? Directory.GetFiles(paths.Temporary, "*.mp4", SearchOption.AllDirectories) : [];
 
     [Fact]
+    public async Task OmissionPreviewKeepsOriginalNeighbourPositionsAndNeverSavesTheCut()
+    {
+        var f = await CreateLunaExportFixture(); await using var exporter = f.Exporter;
+        var third = f.Cut.Clips[0] with { Id = Guid.NewGuid(), StartFrame = 4, EndFrameExclusive = 8 };
+        var cut = await f.Cuts.SaveAsync(f.ProjectId, [.. f.Cut.Clips, third], f.Cut.Revision, _ct);
+        var result = await exporter.PreviewAsync(f.ProjectId, cut.Revision,
+            new(0, 2) { OmittedClips = [1] }, [], _ct);
+        Assert.True(result.IsPreview); Assert.Equal("candidate-preview.mp4", result.FileName);
+        Assert.Equal(2, f.Media.Segments.Count);
+        Assert.Equal((1, 2), (f.Media.Segments[0].StartFrame, f.Media.Segments[0].EndFrameExclusive));
+        Assert.Equal((4, 8), (f.Media.Segments[1].StartFrame, f.Media.Segments[1].EndFrameExclusive));
+        var saved = await f.Cuts.LoadAsync(f.ProjectId, _ct);
+        Assert.Equal(cut.Revision, saved.Revision); Assert.Equal(cut.Clips, saved.Clips);
+    }
+
+    [Fact]
+    public async Task OmissionPreviewRejectsDuplicatesOutsideRangeOverlapAndEmptyResultsBeforeEncoding()
+    {
+        var f = await CreateLunaExportFixture(); await using var exporter = f.Exporter;
+        foreach (var range in new CutExportRange[] {
+            new(0,1) { OmittedClips = [-1] }, new(0,1) { OmittedClips = [2] },
+            new(0,1) { OmittedClips = [0,0] }, new(0,1) { OmittedClips = [0,1] },
+            new(1,1) { OmittedClips = [0] } })
+            await Assert.ThrowsAsync<WorkspaceStoreException>(() => exporter.PreviewAsync(f.ProjectId, f.Cut.Revision, range, [], _ct));
+        await Assert.ThrowsAsync<WorkspaceStoreException>(() => exporter.PreviewAsync(f.ProjectId, f.Cut.Revision,
+            new(0,1) { OmittedClips = [0] }, [new(0, f.Cut.Clips[0].TakeId)], _ct));
+        await Assert.ThrowsAsync<WorkspaceConflictException>(() => exporter.PreviewAsync(f.ProjectId, f.Cut.Revision-1,
+            new(0,1) { OmittedClips = [0] }, [], _ct));
+        Assert.Equal(0, f.Media.Calls); Assert.Empty(LunaExportFiles(f.Paths));
+    }
+
+    [Fact]
+    public async Task CandidatePreviewKeepsSavedOrderAndNeighbourTrimWithoutChangingTheCutOrSelection()
+    {
+        var f = await CreateLunaExportFixture(); await using var exporter = f.Exporter;
+        var original = await f.Shots.LoadAsync(f.ProjectId, _ct);
+        var shot = original.Shots.Single();
+        var candidate = (await AddTake(f.ProjectId, f.Shots, shot, 2)).Takes.Last();
+        var result = await exporter.PreviewAsync(f.ProjectId, f.Cut.Revision, new(0, 1), [new(1, candidate.Id, 3, 8)], _ct);
+        Assert.True(result.IsPreview); Assert.Equal("candidate-preview.mp4", result.FileName);
+        Assert.Equal((1, 2), (f.Media.Segments[0].StartFrame, f.Media.Segments[0].EndFrameExclusive));
+        Assert.Equal((3, 8), (f.Media.Segments[1].StartFrame, f.Media.Segments[1].EndFrameExclusive));
+        Assert.Contains(candidate.Id.ToString("N"), f.Media.Segments[1].Source);
+        Assert.NotEqual(f.Media.Segments[0].Source, f.Media.Segments[1].Source);
+        var saved = await f.Cuts.LoadAsync(f.ProjectId, _ct);
+        Assert.Equal(f.Cut.Revision, saved.Revision);
+        Assert.Equal(f.Cut.Clips, saved.Clips);
+        Assert.Equal(shot.SelectedTakeId, (await f.Shots.LoadAsync(f.ProjectId, _ct)).Shots.Single().SelectedTakeId);
+        await using var download = await exporter.OpenAsync(f.ProjectId, result.Id, _ct);
+        Assert.NotNull(download);
+    }
+
+    [Fact]
+    public async Task CandidatePreviewRejectsWrongShotsDuplicatesRangesAndStaleCutsBeforeEncoding()
+    {
+        var f = await CreateLunaExportFixture(); await using var exporter = f.Exporter;
+        var take = f.Cut.Clips[0].TakeId;
+        foreach (var replacements in new CutPreviewReplacement[][] {
+            [new(0, take), new(0, take)], [new(-1, take)], [new(2, take)],
+            [new(0, take, -1)], [new(0, take, 4, 4)], [new(0, take, 0, 999)], [new(0, Guid.NewGuid())] })
+            await Assert.ThrowsAsync<WorkspaceStoreException>(() => exporter.PreviewAsync(f.ProjectId, f.Cut.Revision, new(0, 1), replacements, _ct));
+        await Assert.ThrowsAsync<WorkspaceStoreException>(() => exporter.PreviewAsync(f.ProjectId, f.Cut.Revision, new(1, 1), [new(0, take)], _ct));
+        await Assert.ThrowsAsync<WorkspaceConflictException>(() => exporter.PreviewAsync(f.ProjectId, f.Cut.Revision - 1, new(0, 1), [new(0, take)], _ct));
+        var other = Ready();
+        var document = await f.Shots.LoadAsync(f.ProjectId, _ct);
+        await f.Shots.SaveAsync(f.ProjectId, [.. document.Shots, other], document.Revision, ct: _ct);
+        var wrongShot = (await AddTake(f.ProjectId, f.Shots, other)).Takes.Last();
+        await Assert.ThrowsAsync<WorkspaceStoreException>(() => exporter.PreviewAsync(f.ProjectId, f.Cut.Revision, new(0, 1), [new(0, wrongShot.Id)], _ct));
+        Assert.Equal(0, f.Media.Calls);
+        Assert.Empty(LunaExportFiles(f.Paths));
+    }
+
+    [Fact]
     public async Task APartOfTheCutExportsOnlyItsClipsAndIsNamedForThem()
     {
         var f = await CreateLunaExportFixture(); await using var exporter = f.Exporter;

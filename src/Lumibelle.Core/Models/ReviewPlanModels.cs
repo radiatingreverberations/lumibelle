@@ -5,7 +5,7 @@ namespace lumibelle.Models;
 /// <summary>Draft: still being written. Submitted: waiting for the director. Approved: running, or waiting for picks. Finished and Stopped are final.</summary>
 public enum ReviewPlanState { Draft, Submitted, Approved, Finished, Stopped }
 
-public enum ReviewStepKind { SetPrompt, MarkPromptReviewed, SetVoice, AddShotFrame, RemoveShotFrame, ReplacePicture, RemovePicture, UseTake, UpdateCut, GenerateTakes, EditImage }
+public enum ReviewStepKind { SetPrompt, MarkPromptReviewed, SetVoice, AddShotFrame, RemoveShotFrame, ReplacePicture, RemovePicture, UseTake, UpdateCut, GenerateTakes, EditImage, AddPicture, RemoveReel, SetDuration, TrimTake }
 
 /// <summary>
 /// Proposed: waiting for a decision. Rejected: the director said no. Waiting: approved, not run yet. Running: its render is queued or
@@ -75,6 +75,10 @@ public sealed record ReviewPlanStep
     public IReadOnlyList<Guid> ProducedImageIds { get; init; } = [];
     // UseTake: the take to select.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Guid? TakeId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Guid? ReelBindingId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? DurationBefore { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? Duration { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public TakeTrimRange? Trim { get; init; }
     // GenerateTakes: how many, at which size, and what came of it.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int Takes { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public VideoResolution? Resolution { get; init; }
@@ -138,6 +142,8 @@ public sealed record ReviewPlan
     public ReviewPlanState State { get; init; }
     /// <summary>Counts changes to what is proposed and decided. An approval names the revision it read.</summary>
     public long Revision { get; init; }
+    /// <summary>Counts every saved change, including approval, render completion and picks. Clients can wait from this version without missing a change between calls.</summary>
+    public long Version { get; init; }
     public IReadOnlyList<ReviewPlanFinding> Findings { get; init; } = [];
     public IReadOnlyList<ReviewPlanStep> Steps { get; init; } = [];
     public IReadOnlyList<ReviewPlanLogEntry> Log { get; init; } = [];

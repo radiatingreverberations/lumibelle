@@ -8,7 +8,7 @@
     @if (_settings is null) { <p role="status">@(_error ?? "Loading…")</p> }
     else
     {
-        <label class="check-row"><input id="agent-access-enabled" type="checkbox" checked="@_settings.Enabled" disabled="@_busy" @onchange="e => Save((bool)e.Value!, _settings.AllowClientApproval)" />Allow agent access from this computer</label>
+        <label class="check-row"><input id="agent-access-enabled" type="checkbox" checked="@_settings.Enabled" disabled="@_busy" @onchange="e => Save((bool)e.Value!, _settings.AllowEdits)" />Allow agent access from this computer</label>
         @if (_settings.Enabled)
         {
             <label for="agent-access-address">Server address</label>
@@ -20,8 +20,8 @@
                 <MudButton Disabled="_busy" OnClick="() => _confirmRenew = true">Replace token…</MudButton>
             </div>
             <p id="agent-access-hint" class="field-hint">Add this address to your MCP client as a Streamable HTTP server, and send the token in an <code>Authorization: Bearer</code> header. Only programs on this computer can connect. The token opens this library to them, so treat it like a password.</p>
-            <label class="check-row"><input id="agent-access-approval" type="checkbox" checked="@_settings.AllowClientApproval" disabled="@_busy" @onchange="e => Save(true, (bool)e.Value!)" />Allow approving plans in the agent’s conversation</label>
-            <p class="field-hint">Off: you approve plans and pick takes in Lumibelle, on the project’s Review page. On: the agent can also do both from its own conversation, and resume paused queues and stopped requests. Lumibelle can’t see whether the client asks you first, so turn this on only for a client you trust to ask. Either way, an agent can stop plans, cancel requests and pause queues.</p>
+            <label class="check-row"><input id="agent-access-approval" type="checkbox" checked="@_settings.AllowEdits" disabled="@_busy" @onchange="e => Save(true, (bool)e.Value!)" />Allow editing this library through MCP</label>
+            <p class="field-hint">Allows the agent to edit prompts and references, generate candidates, choose takes and update cuts. The agent asks for spending and creative decisions in its conversation. Enable this for a client you trust to follow your instructions.</p>
         }
         @if (_error is not null) { <p class="field-hint" role="alert">@_error</p> }
     }

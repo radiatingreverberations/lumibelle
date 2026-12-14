@@ -1,0 +1,46 @@
+@using lumibelle.Services.Review
+@inject McpActivity Activity
+@implements IDisposable
+
+<MudDialog DefaultFocus="DefaultFocus.FirstChild">
+    <TitleContent>
+        <DialogHeader Title="MCP activity" Close="Close" CloseLabel="Close MCP activity" />
+    </TitleContent>
+    <DialogContent>
+        <p class="field-hint">Commands appear live, newest first. History lasts until Lumibelle restarts.</p>
+        <div class="mcp-command-scroll" tabindex="0" role="region" aria-label="MCP commands">
+            @if (Commands.Count == 0) { <p class="field-hint">No MCP commands received yet.</p> }
+            <ol class="mcp-command-list">
+                @foreach (var command in Commands)
+                {
+                    <li @key="command.Id" class="mcp-command @command.State.ToString().ToLowerInvariant()">
+                        <div><code>@command.Command</code><span>@command.State</span></div>
+                        <small><time datetime="@command.StartedUtc.ToString("O")">@command.StartedUtc.ToLocalTime().ToString("HH:mm:ss")</time> · @Duration(command)</small>
+                    </li>
+                }
+            </ol>
+        </div>
+    </DialogContent>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = default!;
+    private IReadOnlyList<McpCommandActivity> Commands => Activity.Commands;
+    private readonly CancellationTokenSource _life = new();
+    private bool _disposed;
+    protected override void OnInitialized() { Activity.Changed += Changed; _ = Tick(); }
+    private void Changed() { if (!_disposed) _ = InvokeAsync(StateHasChanged); }
+    private async Task Tick()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try { while (await timer.WaitForNextTickAsync(_life.Token)) await InvokeAsync(StateHasChanged); }
+        catch (OperationCanceledException) { }
+    }
+    private static string Duration(McpCommandActivity command)
+    {
+        var elapsed = (command.FinishedUtc ?? DateTimeOffset.UtcNow) - command.StartedUtc;
+        return elapsed.TotalSeconds < 1 ? $"{Math.Max(0, elapsed.TotalMilliseconds):0} ms" : $"{elapsed.TotalSeconds:0.0} s";
+    }
+    private void Close() => Dialog.Close();
+    public void Dispose() { _disposed = true; Activity.Changed -= Changed; _life.Cancel(); _life.Dispose(); }
+}

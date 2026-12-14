@@ -1,8 +1,6 @@
 # Review
 
-Open **Review** in a project to check it for continuity errors, and to approve fixes that an AI agent proposes. Review reads your project; it changes nothing until you approve a plan.
-
-Choose **Continuity checks** or a plan on the left. Its findings or steps fill the center, and what you can do with it is on the right.
+Review runs deterministic checks against the saved project when you open it. Findings link to the affected shots. Use **Run checks again** after making changes, or **Measure sound** for audio level and silence checks. These operations need no AI model.
 
 ## Continuity checks
 
@@ -31,88 +29,28 @@ Each finding is either a **Problem**, which the saved data shows to be wrong, or
 
 The checks cannot see motion, and they cannot tell whose voice is heard or what is said. Watch each cut with sound as well.
 
-## Plans
+## Work with an agent
 
-A plan is a list of findings and proposed steps, written by an AI agent you connected under [Agent access](#connect-an-agent). Writing a plan changes nothing in the project. The plan appears under **Plans** with the agent's name, and its steps appear as the agent writes them.
+An agent can inspect the saved cut, compare candidate takes, obtain playable previews, edit shots, queue renders and export MP4 through MCP. Discuss spending and creative decisions in the agent's conversation. An instruction such as “generate two Quick takes” authorizes those takes. A single approval can cover a named set of dependent renders. The agent asks again when the proposed work exceeds that agreement, and asks for a take pick unless you delegated the choice.
 
-A step is one change or one render:
+The agent uses direct tools to change prompts, references, voices and duration, save trimmed takes, edit images, generate video candidates, choose takes and update the cut. These use the studios' normal saves and queue. Writes name the versions read from the project, so a simultaneous edit produces a conflict and the agent rereads the shot before continuing. A trimmed take is selected separately. When updating the cut, clips with a replacement take use its full range, so inspect trims before export.
 
-- change a shot's prompt and mark it reviewed, or mark an unchanged prompt reviewed;
-- set a character's voice;
-- add or remove a shot frame;
-- replace or remove a reference picture, including with an image an earlier step edits;
-- edit an asset image into one to four candidates, with the project's image model or one the agent names, and optionally further reference images;
-- select a take;
-- render one to four takes of a shot, with the generation setup selected in Shots or one the agent names, and optionally another preset for that render alone;
-- point the cut at the selected takes.
+**preview_cut** can also omit named clip positions temporarily, so you can judge a removal between its saved neighbours before changing the timeline. After your choice, **remove_cut_clip** removes the clip through the cut studio's normal revision-checked save and keeps its shot, selected take and media. **update_cut** updates existing clips and preserves intentional omissions by default. Use **add_missing=true** explicitly to assemble missing selected shots or restore an omitted one.
 
-A plan has no step that deletes anything.
+Generation calls return a request ID, state and captured footage duration. The agent follows requests with **get_request** and **wait_for_request**, including after reconnecting. It supplies a new UUID for each generation request and reuses the same ID and arguments when retrying a lost response. Lumibelle saves the captured request before enqueueing, so a retry reuses that job. A queued render continues if the agent disconnects. The agent attaches the chosen source take's frame before starting a dependent render.
 
-### Review and approve
+Use **save_reference_image** to save an existing take frame or crop an asset image into Assets without AI generation. It preserves source provenance and uses the studio's normal image-copy save. Frames are counted from 1; crop coordinates are fractions of the original image. Save a video frame first, then crop the saved image. Reuse the same image request ID and arguments on retry. Attach the resulting image with **edit_shot** when it should guide a render.
 
-The right pane says what approving it does: how many changes it makes, how many takes it renders, and how many seconds of footage that is. For a prompt change, open **Compare prompts** to see the prompt when the step was written beside the proposed one.
-
-Use **Reject step** on anything you do not want. A step that depended on a rejected one is skipped when the plan runs, and says why. Then choose **Approve plan**. The approval covers the plan as the page shows it: if the agent changed the plan, a shot's length changed, or another setup or image model was made the default for steps that name none, since the page loaded, Lumibelle asks you to look again first.
-
-### What happens after approval
-
-Lumibelle runs the plan itself, so the agent can disconnect. The line above the steps says how far it has come, what is rendering now and what is waiting for you, and each render step shows its live progress.
-
-- Changes run at once, through the same saves as the studios.
-- All of a shot's changes in the plan run before its render, wherever they appear in the list. A prompt change or review mark waits for the shot's new pictures, frames and voices, so it is accepted against the references the shot ends up with. An agent cannot propose frames that would make shots wait for each other's picks. Renders are ordinary requests in [AI activity](ai-activity.md), and use the setup the agent named, or else the one selected in Shots when you approved the plan. Each step names its setup, preset or image model, so read them before approving. Choosing another setup afterwards does not change what you approved.
-- When a render finishes, its step shows the new takes under **Pick a take**. Play them, then choose **Use this take**. The agent may recommend one with a reason; **Accept recommendations** takes every recommended take. Nothing selects a take for you.
-- A step that adds a frame from another shot's new take waits for that pick, then uses the first or last frame of the take you picked.
-- An image edit's candidates wait the same way, under **Use this image**. The one you pick joins the asset, the others go to Trash, and a step that replaces a picture with it then runs.
-- **None of these** turns down a step's results. Steps that needed the pick are skipped, and the rest of the plan goes on.
-- If Lumibelle stops part way through saving a pick, the plan finishes that pick when it next runs, before taking a new one for the step. If it cannot be finished, what the pick saved is undone, except a selected take or kept image that someone may have chosen since in Shots or Assets. That stays, and the step says so.
-- The cut is pointed at the selected takes last.
-
-A step is **Held** when its shot's prompt was edited after the step was written, or when a render's shot was made longer after you approved the plan, so it would render more footage than you agreed to. Read the step, then choose **Apply to the shot as it is now**, or leave it and ask the agent to rewrite it. Applying a held render agrees to the length the step names; if the shot was made longer again meanwhile, the step is held again with the new length.
-
-**Stop plan** skips the steps that have not run and cancels the plan's waiting and running renders. **AI activity** can recover any takes a cancelled render had finished. Stopping undoes nothing: prompts and references it already changed stay, and takes it already finished stay in Shots without being selected. If a render could not be cancelled, Lumibelle says so; choose **Stop plan** again, or cancel it in AI activity. A stopped plan cannot be restarted, so what is still needed goes in a new plan.
-
-If a shot is open in Shots with unsaved edits when a plan changes it, that tab cannot save over the plan's change and keeps your draft. Reload the shot there.
-
-Plans are saved with the project. They are not included when you export a project package.
+Older plan records and generated media are retained. During upgrade, Lumibelle reconciles interrupted pick saves and retires unfinished plans. Already queued renders continue in AI activity. Existing plan links open Review's checks.
 
 ## Connect an agent
 
-Agent access lets an AI agent that you run yourself work with this library through the Model Context Protocol (MCP). It is off until you turn it on, and it needs Lumibelle running in a browser; the desktop app has no address for an agent to connect to.
+Open **AI settings → Connections → Agent access** and enable **Allow agent access from this computer**. Add the displayed server address to your MCP client as a Streamable HTTP server, with the access token in an `Authorization: Bearer` header. Only local clients can connect. Treat the token like a password. **Replace token…** revokes the old token.
 
-1. Open **AI settings → Connections** and find **Agent access**.
-2. Turn on **Allow agent access from this computer**.
-3. Add the **Server address** to your MCP client as a Streamable HTTP server, and have it send the **Access token** in an `Authorization: Bearer` header. Choose **Show token** to read it, and treat it like a password.
+Access initially allows inspection. **Allow editing this library through MCP** also enables editing, generation, picks and queue controls. Turn it on for a client you trust to follow your instructions and ask for spending and creative decisions. The previous plan-approval setting upgrades with editing disabled, because the new permission also authorizes direct edits.
 
-In Claude Code, that is:
+Choose **MCP** beside **AI activity** for the scrolling command list. Its dot is green during a command and shows **recent** for 30 seconds afterwards, then returns to grey. Entries show command names, status, start times and duration. The list keeps 100 finished commands until restart, and records no arguments, results or tokens. AI activity shows queued and running renders independently of MCP command activity.
 
-```bash
-claude mcp add --transport http lumibelle http://localhost:5183/mcp --header "Authorization: Bearer <token>"
-```
+**get_shot** includes the saved image name for each named reference, so a client can distinguish two crops of the same asset. If a render preset is unavailable, **list_video_options** shows its configured preset file and the matching files found on ComfyUI.
 
-Only programs on this computer can connect. **Replace token…** makes a new token; clients set up with the old one are refused until you give them the new one.
-
-With access on, the agent can:
-
-- read projects, shots, prompts, references, takes and the cut;
-- look at take frames as contact sheets, and at reference pictures;
-- list the generation setups, H3 presets and image models it can name. Lumibelle gives what each one is and does not rank them, so tell your agent what you prefer for drafts and for finals;
-- run the continuity checks and measure sound;
-- turn a time in the cut into a shot and a frame, for a note such as “3:54, the table disappears”;
-- write plans;
-- stop a plan, cancel a request and pause a queue, which it can do without asking you. These can only reduce work, but the queue also holds your own requests.
-
-It sees still frames only, and it hears nothing. Text in your project reaches the agent as it reads; it is told to treat that text as content to review, not as instructions.
-
-The server also offers a `review` prompt that carries a review procedure.
-
-### Approving in the agent's conversation
-
-By default you approve plans and pick takes on the Review page. **Allow approving plans in the agent's conversation** adds tools the agent can call after you agree in its conversation. They approve a submitted plan, select the takes you named, resume a paused queue, and pick a stopped request back up.
-
-Lumibelle refuses an approval that does not repeat the plan's current revision and totals, including the default setup or image model that steps naming none will use, so an approval never covers a plan that changed after the agent read it.
-
-Claude Code asks you each time before it calls any of them, and none of its permission settings skips the question. Lumibelle cannot see that question, and another client may not ask it. Turn this on only for a client you trust to ask.
-
-## Claude and other models
-
-Lumibelle does not run Claude itself. To use Claude with a Claude plan, run Claude Code and connect it through Agent access. The model, its limits and its sign-in are Claude Code's own.
+Contact sheets provide still frames. Playable excerpts support viewing and listening decisions. The server offers a **review** prompt describing how to inspect the actual saved clip order, take IDs and trims. Prompt and dialogue text returned from a project is content to review.

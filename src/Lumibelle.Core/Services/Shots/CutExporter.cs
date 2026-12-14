@@ -9,12 +9,14 @@ public sealed record CutExportResult(Guid Id, Guid ProjectId, long Revision, Dat
     public string Url => $"/downloads/projects/{ProjectId:D}/cuts/{Id:D}.mp4";
     /// <summary>The exported clips when only part of the cut was exported.</summary>
     public CutExportRange? Range { get; init; }
+    public bool IsPreview { get; init; }
     public CutSubtitleMode SubtitleMode { get; init; }
     public string? SubtitleNotice { get; init; }
     public string FileName
     {
         get
         {
+            if (IsPreview) return "candidate-preview.mp4";
             var name = Range is { } range ? $"cut-clips-{range.First + 1}-{range.Last + 1}" : "cut";
             var suffix = SubtitleMode switch { CutSubtitleMode.Selectable => "-subtitles", CutSubtitleMode.BurnedIn => "-burned-in", _ => "" };
             return name + suffix + ".mp4";
@@ -22,9 +24,14 @@ public sealed record CutExportResult(Guid Id, Guid ProjectId, long Revision, Dat
     }
 }
 
+/// <summary>A temporary replacement in an export, without changing the saved cut or selected take.</summary>
+public sealed record CutPreviewReplacement(int Clip, Guid TakeId, int? StartFrame = null, int? EndFrameExclusive = null);
+
 /// <summary>A run of clips to export, by zero-based position in the cut, both ends included.</summary>
 public sealed record CutExportRange(int First, int Last)
 {
+    /// <summary>Original cut positions to leave out of a temporary editorial preview.</summary>
+    public IReadOnlyList<int> OmittedClips { get; init; } = Array.Empty<int>();
     public bool Covers(int count) => First == 0 && Last == count - 1;
     public string Label => First == Last ? $"clip {First + 1}" : $"clips {First + 1}–{Last + 1}";
 }
@@ -38,6 +45,8 @@ public interface ICutExporter
         CancellationToken ct) => subtitles.Mode == CutSubtitleMode.Off
             ? ExportAsync(projectId, expectedRevision, range, ct)
             : throw new WorkspaceStoreException("Cut subtitles are unavailable.");
+    Task<CutExportResult> PreviewAsync(Guid projectId, long expectedRevision, CutExportRange range,
+        IReadOnlyList<CutPreviewReplacement> replacements, CancellationToken ct = default) => throw new NotSupportedException();
     Task<AssetMedia?> OpenAsync(Guid projectId, Guid exportId, CancellationToken ct = default);
 }
 
@@ -60,8 +69,18 @@ public sealed class CutExporter(ProjectFiles files, ICutStore cuts, IShotStore s
     public Task<CutExportResult> ExportAsync(Guid projectId, long expectedRevision, CutExportRange? range, CancellationToken ct = default) =>
         ExportAsync(projectId, expectedRevision, range, new(CutSubtitleMode.Off), ct);
 
-    public async Task<CutExportResult> ExportAsync(Guid projectId, long expectedRevision, CutExportRange? range,
-        CutSubtitleOptions subtitles, CancellationToken ct)
+    public Task<CutExportResult> ExportAsync(Guid projectId, long expectedRevision, CutExportRange? range, CutSubtitleOptions subtitles,
+        CancellationToken ct) => RenderAsync(projectId, expectedRevision, range, [], subtitles, ct);
+
+    public Task<CutExportResult> PreviewAsync(Guid projectId, long expectedRevision, CutExportRange range,
+        IReadOnlyList<CutPreviewReplacement> replacements, CancellationToken ct = default)
+    {
+        if (replacements.Count == 0 && range.OmittedClips.Count == 0) throw new WorkspaceStoreException("Name a candidate take or a clip to omit from the preview.");
+        return RenderAsync(projectId, expectedRevision, range, replacements, new(CutSubtitleMode.Off), ct);
+    }
+
+    private async Task<CutExportResult> RenderAsync(Guid projectId, long expectedRevision, CutExportRange? range,
+        IReadOnlyList<CutPreviewReplacement> replacements, CutSubtitleOptions subtitles, CancellationToken ct)
     {
         if (projectId == Guid.Empty || expectedRevision < 0)
             throw new WorkspaceStoreException("Choose a saved cut before exporting.");
@@ -80,7 +99,7 @@ public sealed class CutExporter(ProjectFiles files, ICutStore cuts, IShotStore s
             token.ThrowIfCancellationRequested();
             var configuration = (await settings.LoadAsync(token).ConfigureAwait(false)).H3;
             Directory.CreateDirectory(directory);
-            var (segments, exported) = await CaptureAsync(projectId, expectedRevision, range, directory, token).ConfigureAwait(false);
+            var (segments, exported) = await CaptureAsync(projectId, expectedRevision, range, replacements, directory, token).ConfigureAwait(false);
             var output = Path.Combine(directory, "cut.mp4");
             CutSubtitleResult? subtitleResult = null;
             if (subtitles.Mode == CutSubtitleMode.Off)
@@ -95,7 +114,7 @@ public sealed class CutExporter(ProjectFiles files, ICutStore cuts, IShotStore s
             var now = clock.GetUtcNow();
             var result = new CutExportResult(id, projectId, expectedRevision, now + Retention)
             {
-                Range = exported,
+                Range = exported, IsPreview = replacements.Count > 0 || range?.OmittedClips.Count > 0,
                 SubtitleMode = subtitleResult is { CueCount: > 0 } ? subtitles.Mode : CutSubtitleMode.Off,
                 SubtitleNotice = subtitleResult?.Notice
             };
@@ -119,7 +138,7 @@ public sealed class CutExporter(ProjectFiles files, ICutStore cuts, IShotStore s
     }
 
     private async Task<(IReadOnlyList<CutExportSegment> Segments, CutExportRange? Range)> CaptureAsync(Guid projectId, long expectedRevision,
-        CutExportRange? range, string exportDirectory, CancellationToken ct)
+        CutExportRange? range, IReadOnlyList<CutPreviewReplacement> replacements, string exportDirectory, CancellationToken ct)
     {
         var projectDirectory = await files.DirectoryAsync(projectId, ct).ConfigureAwait(false);
         // Capture the revision and source files together. Release the project lock
@@ -132,11 +151,38 @@ public sealed class CutExporter(ProjectFiles files, ICutStore cuts, IShotStore s
             throw new WorkspaceStoreException("Add at least one available take to the cut before exporting.");
         if (range is { } chosen && (chosen.First < 0 || chosen.Last >= cut.Clips.Count || chosen.First > chosen.Last))
             throw new WorkspaceStoreException("Choose clips that are in the cut, the first before the last.");
+        var omitted = range?.OmittedClips ?? Array.Empty<int>();
+        if (omitted.Distinct().Count() != omitted.Count || omitted.Any(i => range is null || i < range.First || i > range.Last))
+            throw new WorkspaceStoreException("Name each omitted clip once, inside the exported range.");
+        if (replacements.Any(r => omitted.Contains(r.Clip)))
+            throw new WorkspaceStoreException("A preview clip cannot be both replaced and omitted.");
         var document = await shots.LoadAsync(projectId, ct).ConfigureAwait(false);
+        if (replacements.Select(r => r.Clip).Distinct().Count() != replacements.Count)
+            throw new WorkspaceStoreException("Name each preview clip only once.");
+        foreach (var replacement in replacements)
+        {
+            if (replacement.Clip < 0 || replacement.Clip >= cut.Clips.Count ||
+                range is { } previewRange && (replacement.Clip < previewRange.First || replacement.Clip > previewRange.Last))
+                throw new WorkspaceStoreException("Every candidate must replace a clip inside the exported range.");
+            var original = cut.Clips[replacement.Clip];
+            var candidate = document.Takes.SingleOrDefault(t => t.Id == replacement.TakeId && t.ShotId == original.ShotId)
+                ?? throw new WorkspaceStoreException("A preview candidate must be an available take of the clip's shot.");
+            var start = replacement.StartFrame ?? 0;
+            var end = replacement.EndFrameExclusive ?? candidate.FrameCount;
+            if (start < 0 || end <= start || end > candidate.FrameCount)
+                throw new WorkspaceStoreException("The preview frame range must be inside the candidate take.");
+            // The loaded document is private to this export. Neighbours retain their saved take and trim.
+            cut.Clips[replacement.Clip] = original with
+            {
+                TakeId = candidate.Id, FrameCount = candidate.FrameCount, Fps = candidate.Fps,
+                StartFrame = start, EndFrameExclusive = end
+            };
+        }
         // A range covering every clip is the whole cut.
-        if (range?.Covers(cut.Clips.Count) == true) range = null;
+        if (range?.Covers(cut.Clips.Count) == true && omitted.Count == 0) range = null;
         var clips = cut.Clips.Select((clip, index) => (Clip: clip, Index: index))
-            .Where(item => range is null || item.Index >= range.First && item.Index <= range.Last).ToList();
+            .Where(item => (range is null || item.Index >= range.First && item.Index <= range.Last) && !omitted.Contains(item.Index)).ToList();
+        if (clips.Count == 0) throw new WorkspaceStoreException("Keep at least one clip in the preview.");
         var inputs = Path.Combine(exportDirectory, "inputs");
         Directory.CreateDirectory(inputs);
         var captured = new Dictionary<Guid, string>();

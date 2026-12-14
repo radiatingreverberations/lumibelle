@@ -15,6 +15,12 @@ public sealed class ReviewReadTools(ReviewQueries queries, ReviewMedia media)
     private const string Project = "The project's id, or its exact name.";
     private const string ShotName = "The shot's number in the shot list, such as #31, or its id.";
 
+    [McpServerTool(Name = "get_cut_sheet", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Samples the saved cut in its actual clip order using each clip's take and trim, even when the selected take differs. One row per clip, first to last kept frame from left to right. Each tile identifies the shot, take frame, and cut time. Up to 24 tiles.")]
+    public Task<IEnumerable<ContentBlock>> GetCutSheet([Description(Project)] string project,
+        [Description("First clip, counted from 1.")] int first_clip, [Description("Last clip, included.")] int last_clip,
+        [Description("Frames per clip, 2 to 6.")] int frames_per_clip = 4, CancellationToken ct = default) => Guard(async () =>
+        Sheet(await media.CutSheetAsync(await queries.SnapshotAsync(project, ct), first_clip, last_clip, frames_per_clip, ct)));
+
     [McpServerTool(Name = "list_projects", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Lists the projects in this Lumibelle library.")]
     public Task<string> ListProjects(CancellationToken ct) => Guard(async () => Text(await queries.ProjectsAsync(ct)));
 
@@ -117,7 +123,7 @@ public sealed class ReviewReadTools(ReviewQueries queries, ReviewMedia media)
         [Description("Also measure each selected take's soundtrack. Slower: a few seconds per shot.")] bool sound = false, CancellationToken ct = default) =>
         Guard(async () => Text(await queries.ChecksAsync(await queries.SnapshotAsync(project, ct), sound, ct)));
 
-    [McpServerTool(Name = "list_video_options", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Lists the global generation setups and H3 presets a GenerateTakes step can name, which setup is selected in Shots, what each preset is, and whether its files are installed on ComfyUI. Lumibelle does not rank them.")]
+    [McpServerTool(Name = "list_video_options", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Lists setups and preset keys for generate_takes. Includes the setup selected in Shots, each preset's readiness, and its configured and discovered preset files. If discovery fails, installed files and readiness are unknown.")]
     public Task<string> ListVideoOptions(CancellationToken ct) => Guard(async () => Text(await queries.VideoOptionsAsync(ct)));
 
     [McpServerTool(Name = "list_image_models", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Lists the image models an EditImage step can name, which is the project's default, whether each can edit, and how many images it takes. Lumibelle does not rank them.")]
@@ -142,11 +148,11 @@ public sealed class ReviewPrompts
         Review the Lumibelle project “{project}” for continuity errors.
 
         1. Call run_checks. Report its problems first; they are facts from the project's data.
-        2. Read the film scene by scene with get_scene_sheet, and look at each cut you doubt with get_neighbour_sheet.
+        2. Read get_cut and review every saved clip with get_cut_sheet, which respects the cut's actual take, trim and order. Selected takes and shot-list order can differ from the cut. Look at alternatives with get_frames and get_neighbour_sheet; obtain playable excerpts with export_cut or preview_cut when a decision depends on motion or speech.
            Check who is on screen and where, costume, hair, props, the light and the time of day, and which side fixed things such as windows and doors are on.
         3. For each shot that looks wrong, call get_shot and compare the prompt and the reference pictures with what the frames show. Decide whether the cause is the prompt, a missing or wrong reference, or a frame taken from an older take.
         4. Think about the story across shots, not only about matches against the references: where each person was a moment ago, what they could have done in the time, and whether the room still holds what it held. A reference picture can itself be wrong.
-        5. List what you found, most serious first, each with the shot number, what the frames show, and the cause you believe. Say what you could not judge: you saw stills, not motion, and heard nothing.
+        5. List what you found, most serious first, each with the cut time, shot number, visible or measured evidence, the surrounding shots' established staging, and the smallest fix. Check existing alternate takes and trims before proposing renders. Say what still needs a viewing or listening decision; do not claim still frames establish motion or sound levels establish intelligibility.
 
         If the director has notes on a cut, start from those instead: turn each time into a shot with locate_cut_time, then find the cause.
         """;

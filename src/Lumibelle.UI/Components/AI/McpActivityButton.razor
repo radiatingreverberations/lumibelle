@@ -1,0 +1,80 @@
+@using lumibelle.Services.Review
+@inject IServiceProvider Services
+@inject IDialogService Dialogs
+@implements IDisposable
+
+@if (_activity is not null)
+{
+    <button type="button" class="mcp-activity-trigger" @onclick="Open" aria-label="@Label" title="@Label" aria-haspopup="dialog">
+        <span class="mcp-activity-dot @(Running > 0 ? "running" : _status.Recent ? "recent" : null)" aria-hidden="true"></span>
+        <span>MCP</span>
+        @if (Running > 0) { <span>@Running running</span> }
+        else if (_status.Recent) { <span>recent</span> }
+    </button>
+}
+
+@code {
+    private McpActivity? _activity;
+    private readonly CancellationTokenSource _life = new();
+    private McpActivityStatus _status;
+    private bool _disposed, _opening, _ticking;
+    private int Running => _status.Running;
+    private string Label => Running > 0 ? $"MCP activity, {Running} commands running"
+        : _status.Recent ? "MCP activity, commands received within the last 30 seconds"
+        : _status.LastActivityUtc is { } last ? $"MCP activity, idle; last command at {last.ToLocalTime():HH:mm:ss}. View recent commands"
+        : "MCP activity, view recent commands";
+    protected override void OnInitialized()
+    {
+        _activity = Services.GetService<McpActivity>();
+        if (_activity is not null) _activity.Changed += Changed;
+        _status = _activity?.Status ?? default;
+        StartRecentTicker();
+    }
+    private void Changed()
+    {
+        if (!_disposed) _ = InvokeAsync(() =>
+        {
+            if (_disposed) return;
+            _status = _activity?.Status ?? default;
+            StateHasChanged();
+            StartRecentTicker();
+        });
+    }
+    private void StartRecentTicker()
+    {
+        if (_disposed || _ticking || !_status.Recent) return;
+        _ticking = true;
+        _ = TickRecent();
+    }
+    private async Task TickRecent()
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (!_disposed && await timer.WaitForNextTickAsync(_life.Token))
+            {
+                await InvokeAsync(() =>
+                {
+                    if (_disposed) return;
+                    _status = _activity?.Status ?? default;
+                    StateHasChanged();
+                });
+                if (!_status.Recent) break;
+            }
+        }
+        catch (OperationCanceledException) { }
+        finally { _ticking = false; }
+    }
+    private async Task Open()
+    {
+        if (_opening) return;
+        _opening = true;
+        try
+        {
+            var dialog = await Dialogs.ShowAsync<McpActivityDialog>("MCP activity", DialogSizes.Medium with { CloseOnEscapeKey = true });
+            await dialog.Result;
+        }
+        finally { _opening = false; }
+    }
+    public void Dispose() { _disposed = true; if (_activity is not null) _activity.Changed -= Changed; _life.Cancel(); _life.Dispose(); }
+}
