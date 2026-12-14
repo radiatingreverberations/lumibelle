@@ -78,25 +78,8 @@ crops, at the same moments.
 Native, 1080p-class and 1440p-class are also available. Presets smaller than the
 source are hidden; larger sources default to the first suitable size.
 
-## Feasibility gate and benchmark order
+## Retired presets
 
-The first experiment compares existing Larry drafts and Standard promoted finals
-against Standard Quick → Refine controls, on dialogue and substantial movement.
-Review action order/timing, identity and positioning, camera movement, exact
-dialogue/lip synchronization, and improved visual quality without scene changes.
-The gate remains unresolved until the user accepts a promoted final for each
-scene. There are at most two promotion attempts per scene.
-
-Reserve 60 minutes of the approximately 120-minute GPU budget for this experiment.
-Time spent preparing/exporting files and human review is recorded separately from
-GPU execution, and contributes to elapsed time to an accepted final. Record
-rejected drafts and unsuccessful promotions, not only successful latency.
-Draft/promotion attempts use the reserved hour. Required baseline controls may
-finish against the shared 120-minute total, reducing the remaining candidate budget.
-
-The [30 October trial](promotion-feasibility-2026-10-30.md) advanced to Beta7
-Compact and SMD. Those recipes have since retired. Saved setups keep their
-original selection. Choose a [current preset](generation-presets.md) for a new
-request. A saved clip can still guide a fresh Standard render.
-
-Both primary candidate finals were accepted. GPU benchmarking then ended at the user's request; remaining preset implementation continued using CPU and contract checks.
+A saved clip can still guide a fresh Standard render. If a batch used a
+retired preset, **Retry** stops because the original recipe is unavailable.
+Choose **New request…** and select a [current preset](generation-presets.md).

@@ -5,16 +5,15 @@ Larry, Turbo 4-step, Turbo Fusion Lite (4 or 8 steps), pDMD v6 (4 steps),
 **10Eros Compact**, **ErosMax Orthfix** (Compact or HQ), **Pika H3 Flex 6-step** and **FastH3 Omni 8-step**. Resolution, references,
 authored dialogue, voice inputs and optional identity/style LoRAs stay editable.
 New requests save [generation settings and owned inputs](generation-recipes.md).
-The [RTX 3080 dialogue comparison](acceleration-benchmark-2026-12-14.md)
-covers Hybrid, both Fusion step counts, Orthfix Compact and pDMD v6.
 
 ## Drafts and fresh finals
 
 Use **Refine from video…** on a saved take, or on several selected takes, to open a separate editable
 Standard draft. It defaults to native resolution, one take and a random seed,
 using the ordinary H3 model. The independently copied guide is video-only;
-authored dialogue and other enabled voice references remain active. The source video guides the motion. The new render may differ from the original. See [promotion](motion-reference-promotion.md) and the
-[30 October trial](promotion-feasibility-2026-10-30.md).
+authored dialogue and other enabled voice references remain active. The source video
+guides the motion. The new render may differ from the original.
+See [Refine from video](motion-reference-promotion.md).
 
 ## Complete checkpoints and adapters
 
@@ -66,8 +65,9 @@ separately, the [`pika_h3_flex_ref2va_v1_bf16.safetensors`](https://huggingface.
 LoRA at strength 1, the `lcm` sampler, BasicGuider and `ManualSigmas` values
 `1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0`. Like the template it adds
 no shift node. ComfyUI's guide says to keep the sigma list unchanged and not to
-stack a Turbo or Lightning LoRA. When model identity evidence is available, the base and LoRA must match
-their published SHA-256 values. It uses the configured shared encoder and
+stack a Turbo or Lightning LoRA. When ComfyUI provides file hashes,
+Lumibelle checks the base and LoRA against their published SHA-256 values.
+It uses the configured shared encoder and
 VAEs; the template uses the NVFP4-AWQ encoder. ComfyUI's guide reports that camera
 amplitude is advisory, that "wide shot" alone often renders as a medium shot, and
 that fine contact constraints are unreliable. Its license is the MiniMax H3
@@ -79,10 +79,6 @@ VSA keeps 10%, with no dense-block exclusions, start/end 0/1, minimum 12288 toke
 256 extra tokens and exact conditioning/audio rows. The older T2V/FL2VA FastH3
 checkpoint is a different model. [Native ComfyUI release](https://huggingface.co/FastVideo/FastH3-Omni-Comfy).
 
-Preset names and descriptions present model/recipe facts. They do not attach
-quality ratings or experimental badges. GPU benchmark history and limits belong
-in the dated findings. FastH3 has CPU and contract coverage.
-
 Standard partial-denoise refinement is unavailable for baked accelerated
 checkpoints. Use motion-reference promotion for a fresh Standard final.
 
@@ -91,11 +87,7 @@ and sampler, strength 1, six simple-schedule steps and `low_vram=false`.
 Beta and Euler beta are 20-step scheduler/sampler variants. Optional character/style LoRAs remain ordered
 separately. Acceleration adapters cannot be selected as optional style LoRAs.
 
-Find the Larry installation links and files in **Video models**. The
-[11 September comparison](acceleration-benchmark-2026-09-11.md) remains dated
-evidence from one seed with W4A8 Ref2VA, 141 frames, Upscaled preview and a
-20 GiB RTX 4000 Ada. Larry was acceptable in both scenes. PDD distorted dialogue.
-Those observations do not establish behavior on other models or scenes.
+Find the Larry installation links and files in **Video models**.
 
 ## Retired presets
 
@@ -112,15 +104,14 @@ Existing media remains playable and exportable. New generation and retries
 requiring a retired recipe stop with guidance. To generate again, choose a
 supported preset and start a new request. Saved recipes and receipts keep their
 original data. No model files are deleted.
-The [old HyperFlow document](hyperflow.md) is retained solely as historical evidence.
 
 ## Queue and storage
 
 New requests freeze prompt bytes, owned prepared inputs, model/adapter filenames
 and sampling/attention settings. Retries validate prepared inputs and retain each
 attempt's submitted graph and ordinary ComfyUI history. Model contents and runtime
-implementations are not audited by the native workflow. When a recipe includes
-file identity evidence, validation checks it against the pinned weights.
+implementations are not audited by the native workflow. When a recipe includes file hashes,
+Lumibelle checks them against the pinned weights.
 Existing historical records retain their data.
 
 **Save lossless frames** is per shot and off by default. Enabling it uses Fast
@@ -137,13 +128,3 @@ minutes per extraction, and deduplicates concurrent readers. The last cancelled
 reader cancels extraction. No complete archive or persistent frame cache is built.
 Saved Assets retain frame index, timestamp, take identity, and lossless/compressed
 source provenance. Compressed sources are labelled in the player and inspector.
-
-## CPU validation
-
-The preset contract fixture records `INPUT_TYPES` and `RETURN_TYPES` from the
-pinned packages above; the recipe fixture records inputs from the committed
-benchmark workflows. CPU tests cover graph combinations, strict contracts,
-LoRA ordering, snapshots, recovery, and continuation. Synthetic H.264 video
-tests exact frame extraction, publication, asset provenance, cancellation, and
-trash/restore. Browser tests use mocked catalogs and generated fixture media.
-GPU benchmark execution remains manual and outside CI.
