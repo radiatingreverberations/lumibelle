@@ -58,7 +58,8 @@ public static class AiTextRepairContracts
 
     private static object ShotContract(PromptCompositionRequest request) => new {
         outputSchema = Pair("referenceUsage", 100_000),
-        rules = H3Rules + "\nThis is one continuous take, labelled [Shot 1]. State 'one continuous take' explicitly. Do not add internal cuts or other [Shot N] labels. Preserve the existing opening composition and continuity choices.",
+        rules = H3Rules + "\nThis is one continuous take, labelled [Shot 1]. State 'one continuous take' explicitly. Do not add internal cuts or other [Shot N] labels. Preserve the existing opening composition and continuity choices. " +
+            "The supplied music cue is for editing after generation. " + PromptComposer.BackgroundScoreInstructions,
         facts = Facts(request.Shot, false)
     };
     private static object ReelContract(ReelCompositionRequest request, JsonElement? schema) => new {

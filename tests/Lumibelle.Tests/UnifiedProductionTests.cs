@@ -60,9 +60,10 @@ public sealed partial class ShotTests
     [InlineData("RILEY (S1) maps to <Audio 1> for voice identity only, never its sample words.")]
     [InlineData("<Subject 1> (S1) uses <Audio 1> as the voice reference.")]
     [InlineData("<Audio 1> supplies RILEY (S1)'s voice identity.")]
-    public void AudioMappingsAcceptEitherOrderAndRecoverTheExactSavedResponse(string mapping)
+    public void AudioMappingsInEitherOrderSurviveRecoveryWithTheNoScoreDefault(string mapping)
     {
         var shot = Ready(); shot.Dialogue = [new() { Speaker = "Riley", Text = "Hello." }];
+        shot.Music = "A choir swells on the reveal.";
         shot.Voices = [new() { VoiceId = Guid.NewGuid(), AssetId = Guid.NewGuid(), Speaker = "Riley" }];
         var lines = H3Policy.Compile(shot).Split('\n');
         var index = Array.FindIndex(lines, l => l.StartsWith("<Audio 1>"));
@@ -70,7 +71,8 @@ public sealed partial class ShotTests
         var prompt = string.Join('\n', lines);
         ProductionPolicy.ValidatePrompt(prompt, shot);
         var recovery = PromptComposer.RecoverResponse(SoundResponse(prompt), SoundRequest(shot));
-        Assert.Equal(prompt, recovery.Result.Prompt); Assert.Empty(recovery.Sections); Assert.Empty(recovery.AddedText);
+        Assert.Equal(prompt.Replace(shot.Music, "No non-diegetic music.", StringComparison.Ordinal).TrimEnd(), recovery.Result.Prompt);
+        Assert.Empty(recovery.Sections); Assert.Empty(recovery.AddedText);
         Assert.Throws<WorkspaceStoreException>(() => ProductionPolicy.ValidatePrompt(prompt.Replace(mapping, mapping.Replace("(S1)", "(S2)")), shot));
         Assert.Throws<WorkspaceStoreException>(() => ProductionPolicy.ValidatePrompt(prompt.Replace(mapping, "Mira (S1) uses <Audio 1>."), shot));
         Assert.Throws<WorkspaceStoreException>(() => ProductionPolicy.ValidatePrompt(prompt.Replace(mapping, "Riley (S1) has a voice.\n<Audio 1> is an unmapped recording."), shot));

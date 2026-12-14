@@ -270,9 +270,9 @@ public sealed partial class ShotTests
     [Fact]
     public void LegacyCompositionRepliesAndClarificationRequestsStillWork()
     {
-        var shot = Ready(); var legacy = H3Policy.Compile(shot);
+        var shot = Ready() with { Music = "No non-diegetic music." }; var legacy = H3Policy.Compile(shot);
         var raw = JsonSerializer.Serialize(new { prompt = legacy, referenceUsage = "No references." });
-        Assert.Equal(legacy, PromptComposer.Parse("```json\n" + raw + "\n```", SoundRequest(shot)).Prompt);
+        Assert.Equal(legacy.TrimEnd(), PromptComposer.Parse("```json\n" + raw + "\n```", SoundRequest(shot)).Prompt);
         var error = Assert.Throws<WorkspaceStoreException>(() => PromptComposer.Parse("{\"needsInput\":\"Choose the intended reference.\"}", SoundRequest(shot)));
         Assert.Contains("Choose the intended reference", error.Message);
     }

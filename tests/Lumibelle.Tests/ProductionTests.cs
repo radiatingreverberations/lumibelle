@@ -240,13 +240,13 @@ public sealed partial class ShotTests
     [InlineData("eight point eight seconds", false)]
     public void ProductionRecognizesEquivalentNumberWordsWithoutMatchingPartOfAnotherDuration(string duration, bool valid)
     {
-        var shot = Ready() with { Duration = 8 };
+        var shot = Ready() with { Duration = 8, Music = "No non-diegetic music." };
         var prompt = H3Policy.Compile(shot).Replace("8 seconds", duration);
         if (valid)
         {
             var raw = JsonSerializer.Serialize(new PromptCompositionResult(prompt, "Preserve the chosen view."), AtomicJsonFile.Options);
             var parsed = PromptComposer.Parse(raw, SoundRequest(shot));
-            Assert.Equal(prompt, parsed.Prompt);
+            Assert.Equal(prompt.TrimEnd(), parsed.Prompt);
         }
         else Assert.Contains("8 seconds", Assert.Throws<WorkspaceStoreException>(() => ProductionPolicy.ValidatePrompt(prompt, shot)).Message);
     }
@@ -254,7 +254,7 @@ public sealed partial class ShotTests
     [Fact]
     public void CompositionReadsTheLatestCompleteFencedAnswerAroundReasoning()
     {
-        var shot = Ready() with { Duration = 8 };
+        var shot = Ready() with { Duration = 8, Music = "No non-diegetic music." };
         var prompt = H3Policy.Compile(shot);
         string Fenced(string usage) => "```json\n" + JsonSerializer.Serialize(new PromptCompositionResult(prompt, usage), AtomicJsonFile.Options) + "\n```";
         // Reasoning aloud, a draft, the final answer, then more checking cut off by the reply limit.
@@ -263,7 +263,7 @@ public sealed partial class ShotTests
 
         var parsed = PromptComposer.Parse(raw, SoundRequest(shot));
 
-        Assert.Equal(prompt, parsed.Prompt);
+        Assert.Equal(prompt.TrimEnd(), parsed.Prompt);
         Assert.Equal("Final usage.", parsed.ReferenceUsage);
         Assert.Contains("not a complete composition", Assert.Throws<WorkspaceStoreException>(() =>
             PromptComposer.Parse("I need to analyze the shot.\n\n```json\n{\"prompt\": \"unfinished", SoundRequest(shot))).Message);

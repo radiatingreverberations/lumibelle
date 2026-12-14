@@ -61,10 +61,10 @@ public static partial class PromptComposer
             Return one complete JSON object with exactly two fields: "sections" and "referenceUsage". "sections" is an object with the six required fields below. "referenceUsage" is a short string explaining each supplied reference's contribution and any important limitations. If an essential reference conflict cannot reasonably be resolved, return only {"needsInput":"one concise explanation"} instead.
             """);
         text = ReplaceParagraph(text, "The prompt contains these six labelled sections", """
-            The sections object has exactly these fields: subject_definitions, summary, retention_analysis, detailed_description, overall_soundscape, non_diegetic_music. All are nonempty strings except detailed_description, which is an array of action-passage strings. Lumibelle adds the section headings and their order. Do not put headings inside the values. Give explicit sound and music directions, including silence or no music where intended.
+            The sections object has exactly these fields: subject_definitions, summary, retention_analysis, detailed_description, overall_soundscape, non_diegetic_music. All are nonempty strings except detailed_description, which is an array of action-passage strings. Lumibelle adds the section headings and their order. Do not put headings inside the values. Give explicit sound directions, including silence where intended.
             """);
         text = ReplaceParagraph(text, "Use dialogue exactly once and in order", $"""
-            detailed_description contains exactly {shot.Dialogue.Count + 1} action passages, in order, as a JSON array of {shot.Dialogue.Count + 1} {(shot.Dialogue.Count == 0 ? "string" : "strings")}. It is never a single string, even when the action reads as one continuous paragraph. For this shot: "detailed_description": {PassageShape(shot)}. The supplied dialogue insertion plan lists the exact dialogue Lumibelle inserts AFTER each numbered passage; the last passage describes the remaining action and ending. An empty string is allowed only between consecutive lines, or as the last passage when a line ends the shot; never add extra passages. With no dialogue, write the complete action as the array's single string. Use the supplied lines to stage speech, reactions and physical performance naturally, but do not copy, translate or paraphrase dialogue into any section. Do not write dialogue tags, language brackets or speaker prefixes in the action passages. Lumibelle renders the exact saved text, language and stable speaker number. In subject_definitions, include the authored speaker names and their supplied (S1), (S2) mappings. Keep ambience and physical sound in overall_soundscape, and music in non_diegetic_music.
+            detailed_description contains exactly {shot.Dialogue.Count + 1} action passages, in order, as a JSON array of {shot.Dialogue.Count + 1} {(shot.Dialogue.Count == 0 ? "string" : "strings")}. It is never a single string, even when the action reads as one continuous paragraph. For this shot: "detailed_description": {PassageShape(shot)}. The supplied dialogue insertion plan lists the exact dialogue Lumibelle inserts AFTER each numbered passage; the last passage describes the remaining action and ending. An empty string is allowed only between consecutive lines, or as the last passage when a line ends the shot; never add extra passages. With no dialogue, write the complete action as the array's single string. Use the supplied lines to stage speech, reactions and physical performance naturally, but do not copy, translate or paraphrase dialogue into any section. Do not write dialogue tags, language brackets or speaker prefixes in the action passages. Lumibelle renders the exact saved text, language and stable speaker number. In subject_definitions, include the authored speaker names and their supplied (S1), (S2) mappings.
             """);
         return text.Replace("Include [Shot 1] and explicitly state one continuous take and the generated duration. Do not add other shot labels or cut timestamps.",
                 "Lumibelle adds the [Shot 1] label, one-continuous-take statement and exact generated duration. Do not repeat them or add other shot labels or cut timestamps.", StringComparison.Ordinal)
@@ -93,7 +93,7 @@ public static partial class PromptComposer
             {
                 var name = SectionName(field.Name);
                 if (!ProductionPolicy.Sections.Contains(name)) { notes.Add($"Ignored an unexpected response field, {field.Name}."); continue; }
-                if (fields.ContainsKey(name)) notes.Add($"The response repeated {name}; its last value is used.");
+                if (name != BackgroundScoreHeading && fields.ContainsKey(name)) notes.Add($"The response repeated {name}; its last value is used.");
                 fields[name] = field.Value;
             }
         var rendered = new List<string>();
@@ -104,10 +104,10 @@ public static partial class PromptComposer
             var value = fields.GetValueOrDefault(name);
             if (name == "detailed_description") { rendered.Add(name + ":\n" + RenderActionPassages(value, shot, notes)); continue; }
             var body = Text(value)?.Trim();
-            if (string.IsNullOrWhiteSpace(body) && name is "overall_soundscape" or "non_diegetic_music" &&
-                (name == "overall_soundscape" ? shot.Atmosphere : shot.Music) is { Length: > 0 } direction && !string.IsNullOrWhiteSpace(direction))
+            if (name == BackgroundScoreHeading && string.IsNullOrWhiteSpace(body)) continue;
+            if (name == "overall_soundscape" && string.IsNullOrWhiteSpace(body) && !string.IsNullOrWhiteSpace(shot.Atmosphere))
             {
-                body = direction.Trim(); notes.Add($"The response left out {name}, so the shot's own sound direction was used.");
+                body = shot.Atmosphere.Trim(); notes.Add($"The response left out {name}, so the shot's own sound direction was used.");
             }
             if (name is "subject_definitions" or "retention_analysis")
             {
@@ -119,7 +119,7 @@ public static partial class PromptComposer
             if (string.IsNullOrWhiteSpace(body)) { notes.Add($"The response left out {name}. Add it if this shot needs it."); continue; }
             rendered.Add(name + ":\n" + body);
         }
-        if (!fields.Values.Any(v => !string.IsNullOrWhiteSpace(Text(v))))
+        if (!fields.Any(field => field.Key != BackgroundScoreHeading && !string.IsNullOrWhiteSpace(Text(field.Value))))
             throw new WorkspaceStoreException("The response has no usable prompt sections. Inspect it and retry; the accepted prompt is unchanged.");
         if (addedAudio.Count > 0) notes.Add(AddedAudioNote(addedAudio));
         var usage = Field(root, "referenceUsage") is { } explanation ? Text(explanation)?.Trim() ?? "" : "";

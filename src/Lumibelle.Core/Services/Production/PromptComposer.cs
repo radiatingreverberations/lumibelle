@@ -1,6 +1,7 @@
 using System;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using lumibelle.Models;
 using lumibelle.Services.AI;
 using lumibelle.Services.Story;
@@ -12,6 +13,21 @@ public sealed record PromptDraftRecovery(PromptCompositionResult Result, IReadOn
 
 public static partial class PromptComposer
 {
+    private const string BackgroundScoreHeading = "non_diegetic_music";
+    private const string NoBackgroundScore = "No non-diegetic music.";
+    internal const string BackgroundScoreInstructions =
+        "Use '" + NoBackgroundScore + "' for non_diegetic_music. Keep ambience, physical sound effects and music audible to the characters in overall_soundscape. " +
+        "Leave background score cues out of every part of the prompt, including cues from earlier shots, the current prompt or revision notes.";
+
+    private const string HeadingStart = @"^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?";
+    private const string HeadingEnd = @"(?:\*\*)?[ \t]*:";
+    // A heading-like line inside dialogue is still spoken text.
+    private static readonly Regex BackgroundScoreSections = new(
+        $@"<d>(?:(?!<d>).)*?</d>|(?<score>{HeadingStart}{HeadingLabel(BackgroundScoreHeading)}{HeadingEnd}.*?(?={HeadingStart}(?:{string.Join("|", ProductionPolicy.Sections.Select(HeadingLabel))}){HeadingEnd}|\z))",
+        RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private static string HeadingLabel(string name) => name.Replace("_", "[ _-]*", StringComparison.Ordinal);
+
     // Task data is read by the model, not by people: indentation only costs prompt tokens. Nulls stay, since some
     // carry meaning (a video without an Audio input).
     private static readonly JsonSerializerOptions Compact = new(AtomicJsonFile.Options) { WriteIndented = false };
@@ -55,7 +71,7 @@ public static partial class PromptComposer
         using var reader = new StreamReader(stream);
         var message = new ChatMessage(ChatRole.User, Data(r, new
         {
-            shot = new { r.Shot.Title, r.Shot.Description, r.Shot.Duration, r.Shot.Dialogue, r.Shot.Characters, r.Shot.Atmosphere, r.Shot.Music, r.Shot.Aspect },
+            shot = new { r.Shot.Title, r.Shot.Description, r.Shot.Duration, r.Shot.Dialogue, r.Shot.Characters, r.Shot.Atmosphere, editorialMusicCue = r.Shot.Music, r.Shot.Aspect },
             generatedDurationSeconds = Shots.H3Policy.Seconds(r.Shot.Duration!.Value), r.SceneContext, r.NearbyShots, r.PrecedingAction, r.FollowingAction,
             motionStillsInTimeOrder = r.MotionStills,
             cutContinuity = new {
@@ -89,7 +105,7 @@ public static partial class PromptComposer
         for (var i = 0; i < (motionStills?.Count ?? 0); i++) Attach(message, $"Motion still {i + 1} of {motionStills!.Count}:", motionStills[i]);
         var instructions = reader.ReadToEnd() + "\nBefore returning JSON, verify that all six headings are present exactly once and in order. " +
             "Do not stop after detailed_description: overall_soundscape and non_diegetic_music are required even when there is no dialogue, no Audio input, or no music. " +
-            "Use the supplied shot.Atmosphere and shot.Music as the sound directions. Always give non_diegetic_music explicit text; write 'No non-diegetic music.' when none is intended. " +
+            "Use shot.Atmosphere as the sound direction. The shot's editorialMusicCue is for editing after generation. " + BackgroundScoreInstructions + " " +
             "Silence is still an explicit sound direction, not a reason to omit a heading. State generatedDurationSeconds using digits followed by 'seconds'.";
         if (r.MotionStills is not null && r.FollowingAction is not null) instructions += "\nGenerate a lead-in that plays forward in time and arrives naturally at the supplied ending motion window. The final attachments are ordered context stills from the existing opening, earliest to latest. followingAction describes footage that already exists after your new action. Do not repeat its action or dialogue. Describe the requested earlier shot.Description, then arrive at the ending context with matching subject movement, camera motion, identity and sound. Only new shot.Dialogue is spoken. Do not reverse the video or soundtrack; there is no cut, fade or new composition at the join.";
         else if (r.MotionStills is not null) instructions += "\nThis is a continuous extension. The final attachments are ordered context stills, earliest to latest. Preserve subject motion, camera motion, identity and sound context into the next action. precedingAction describes completed action; do not repeat it or its dialogue. Only the new shot.Dialogue is spoken. There is no cut or new opening composition. Treat the short motion prefix as already happening, then describe the requested next action.";
@@ -296,13 +312,19 @@ public static partial class PromptComposer
     {
         var result = ReadResponse(raw, request);
         ProductionPolicy.ValidateGenerationPrompt(result.Prompt);
+        var body = BackgroundScoreSections.Replace(result.Prompt, match => match.Groups["score"].Success ? "" : match.Value);
+        ProductionPolicy.ValidateGenerationPrompt(body);
+        var separator = body.EndsWith('\n') ? "\n" : "\n\n";
+        if (body.EndsWith("\n\n", StringComparison.Ordinal) || body.EndsWith("\n\r\n", StringComparison.Ordinal)) separator = "";
+        result = result with { Prompt = $"{body}{separator}{BackgroundScoreHeading}:\n{NoBackgroundScore}" };
+        ProductionPolicy.ValidateGenerationPrompt(result.Prompt);
         return ProductionPolicy.PromptWarning(result.Prompt, request.Shot) is { } note ? result with { Notes = [.. result.Notes, note] } : result;
     }
 
     // Recheck saved failures after validation fixes without changing their raw response or submitting again.
     public static PromptDraftRecovery RecoverResponse(string raw, PromptCompositionRequest request)
     {
-        // Recover the exact response for human review, including non-template prompts.
+        // Use the same defaults as a new draft and retain the original reply in the job artifact.
         return new(Parse(raw, request), [], "");
     }
 
@@ -317,7 +339,7 @@ public static partial class PromptComposer
         var prompt = result.Prompt;
         foreach (var section in missing)
         {
-            var text = section == "overall_soundscape" ? request.Shot.Atmosphere : request.Shot.Music;
+            var text = section == BackgroundScoreHeading ? NoBackgroundScore : request.Shot.Atmosphere;
             if (string.IsNullOrWhiteSpace(text)) throw new WorkspaceStoreException($"The saved shot has no directions for {section}. Add that section manually.");
             prompt += $"\n\n{section}:\n{text}";
         }
