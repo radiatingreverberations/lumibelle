@@ -84,26 +84,32 @@ public sealed partial class ProductionMediaTools
             var length = segment.RenderedFrames(fps);
             offsetFrames += length;
             if (dialogue[i].Length == 0) continue;
+            // The saved dialogue belongs to the whole take. Estimate missing words there, before applying the cut.
+            var source = sources[segment.Source];
+            var takeDuration = source.Frames / segment.Fps;
             var recognition = "";
             var diagnostics = "";
-            if (models is { } speech && sources[segment.Source].HasAudio)
+            if (models is { } speech && source.HasAudio)
             {
                 var spokenLanguage = languages[i]?.TwoLetterISOLanguageName == "en" ? "en" : "auto";
-                var filter = $"{segment.TrimmedAudio},aresample=48000:async=1:first_pts=0," +
-                    $"atrim=duration={CutExportPlan.N(length / fps)},apad=pad_dur=0.75," +
+                var filter = "asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0," +
+                    $"atrim=duration={CutExportPlan.N(takeDuration)},apad=pad_dur=0.75," +
                     $"whisper=model={speech.Speech}:language={spokenLanguage}:queue=30:use_gpu=false:" +
-                    $"vad_model={speech.Voice}:vad_min_silence_duration=0.25:destination=-:format=srt:max_len=1";
+                    $"vad_model={speech.Voice}:vad_min_silence_duration=0.25:destination='pipe\\:1':format=srt:max_len=1";
                 var (code, log, words) = await RunEncoderOnceAsync(executable,
                     ["-hide_banner", "-loglevel", "info", "-nostats", "-nostdin", "-xerror", "-filter_threads", "4", "-i", segment.Source,
                         "-map", "0:a:0", "-af", filter, "-f", "null", "-"],
                     ct, modelDirectory, captureOutput: true).ConfigureAwait(false);
                 if (code == 0) (recognition, diagnostics) = (words, log);
             }
-            var (timed, estimated) = CutSubtitles.Align(dialogue[i], recognition, diagnostics, length / fps);
-            if (estimated > 0) estimatedClips.Add(segment.ClipNumber);
+            var timed = CutSubtitles.Align(dialogue[i], recognition, diagnostics, takeDuration);
+            var kept = CutSubtitles.ForClip(timed, segment, length / fps, start).ToArray();
+            if (kept.Length == 0) continue;
+            if (kept.Any(cue => cue.Estimated)) estimatedClips.Add(segment.ClipNumber);
             cueLanguages.Add(languages[i]?.ThreeLetterISOLanguageName ?? "und");
-            cues.AddRange(timed.Select(cue => cue with { Start = start + cue.Start, End = start + cue.End }));
+            cues.AddRange(kept);
         }
+        if (cues.Count == 0) return ([], "und", "No subtitle cues remain within the selected clip trims.");
         var notice = estimatedClips.Count == 0 ? null : "Used estimated subtitle timing in " +
             $"clip{(estimatedClips.Count == 1 ? "" : "s")} {string.Join(", ", estimatedClips)}.";
         return (cues, cueLanguages.Count == 1 ? cueLanguages.Single() : "und", notice);

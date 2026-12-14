@@ -36,4 +36,4 @@ Use **Export MP4…** in the project bar to render the saved sequence with the c
 
 **Subtitles** starts at **Off**. Choose **Selectable track** for an MP4 track viewers can toggle in their player, or **Burned into video** to make the words part of the picture. Burned-in subtitles use white text with a dark outline and have **Small**, **Standard**, and **Large** sizes.
 
-Cut uses the dialogue saved with each selected take. It matches timing to the kept audio when the local FFmpeg build has the `whisper` filter and estimates timing within the clip for the remaining dialogue. The export reports where it estimated timing. Audio timing can download about 190 MB of model files for reuse. Burning subtitles into the picture requires `libass`.
+Cut uses the dialogue saved with each selected take. It times the lines against the full take using FFmpeg’s `whisper` filter when available, then applies the clip trims to the subtitles. Cut estimates timing for any lines it cannot match and reports which exported clips use estimates. Audio timing can download about 190 MB of model files for reuse. Burning subtitles into the picture requires `libass`.

@@ -9,7 +9,11 @@ public enum CutSubtitleSize { Small, Standard, Large }
 public sealed record CutSubtitleOptions(CutSubtitleMode Mode, CutSubtitleSize Size = CutSubtitleSize.Standard);
 public sealed record CutSubtitleResult(int CueCount, string? Notice);
 
-internal sealed record CutSubtitleCue(double Start, double End, string Text);
+// End includes the extra time allowed for reading. Estimated cues have no measured speech end.
+internal sealed record CutSubtitleCue(double Start, double End, string Text, double? SpeechEnd = null)
+{
+    public bool Estimated => SpeechEnd is null;
+}
 internal sealed record CutSubtitleTrack(string File, string Language, CutSubtitleOptions Options)
 {
     public const string FileName = "cut-subtitles.srt";
@@ -47,7 +51,7 @@ internal static partial class CutSubtitles
             name.Equals(culture.ThreeLetterISOLanguageName, StringComparison.OrdinalIgnoreCase));
     }
 
-    internal static (IReadOnlyList<CutSubtitleCue> Cues, int Estimated) Align(
+    internal static IReadOnlyList<CutSubtitleCue> Align(
         IReadOnlyList<string> phrases, string recognition, string diagnostics, double duration)
     {
         var words = Recognition().Matches(recognition).SelectMany(match =>
@@ -71,6 +75,7 @@ internal static partial class CutSubtitles
                 start < window.End && end > window.Start);
             if (window is not null) start = Math.Max(start, window.Start);
             if (start >= duration || end <= start) continue;
+            var speechEnd = Math.Min(duration, end);
             end = Math.Min(duration, Math.Max(end + .22, start + .9));
             if (previousIndex >= 0 && matches[previousIndex] is { } previous && previous.End > start)
             {
@@ -78,17 +83,30 @@ internal static partial class CutSubtitles
                 if (start <= previous.Start) continue;
                 matches[previousIndex] = previous with { End = start };
             }
-            matches[i] = new(start, end, Wrap(phrases[i]));
+            matches[i] = new(start, end, Wrap(phrases[i]), speechEnd);
             previousIndex = i;
         }
         return CompleteTimings(phrases, matches, duration);
     }
 
-    internal static (IReadOnlyList<CutSubtitleCue> Cues, int Estimated) CompleteTimings(
+    internal static IEnumerable<CutSubtitleCue> ForClip(IReadOnlyList<CutSubtitleCue> takeCues,
+        CutExportSegment segment, double renderedDuration, double offset)
+    {
+        var start = segment.Start;
+        var end = Math.Min(segment.EndFrameExclusive / segment.Fps, start + renderedDuration);
+        foreach (var cue in takeCues)
+        {
+            // A readability hold alone must never bring back speech removed by a trim.
+            if (cue.Start >= end || cue.End <= start || cue.SpeechEnd <= start) continue;
+            yield return new(offset + (Math.Max(start, cue.Start) - start), offset + (Math.Min(end, cue.End) - start),
+                cue.Text, cue.SpeechEnd is { } speechEnd ? offset + (Math.Min(end, speechEnd) - start) : null);
+        }
+    }
+
+    internal static IReadOnlyList<CutSubtitleCue> CompleteTimings(
         IReadOnlyList<string> phrases, IReadOnlyList<CutSubtitleCue?> matches, double duration)
     {
         var cues = new List<CutSubtitleCue>(phrases.Count);
-        var estimated = 0;
         for (var i = 0; i < phrases.Count;)
         {
             if (matches[i] is { } cue)
@@ -104,13 +122,12 @@ internal static partial class CutSubtitles
             var missing = phrases.Skip(first).Take(i - first).ToArray();
             if (end - start < missing.Sum(ReadingWeight))
             {
-                // There is insufficient space between anchors. Re-time the clip as a unit so every phrase appears.
-                return (Estimate(phrases, 0, duration).ToArray(), phrases.Count);
+                // There is insufficient space between anchors. Re-time the take as a unit so every phrase appears.
+                return Estimate(phrases, 0, duration).ToArray();
             }
             cues.AddRange(Estimate(missing, start, end));
-            estimated += missing.Length;
         }
-        return (cues, estimated);
+        return cues;
     }
 
     private static double ReadingWeight(string phrase) => Math.Max(.9, phrase.Length / 20d);
