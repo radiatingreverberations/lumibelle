@@ -39,7 +39,10 @@ test('reels share named presets with shots while keeping output overrides and lo
   await tools.getByRole('button', { name: 'Edit reel preset' }).click();
   await expect(editor.getByLabel('Named setup', { exact: true })).toHaveValue(preset.id);
   await editor.getByLabel('Default takes', { exact: true }).selectOption('4');
-  await editor.getByLabel('Generation preset', { exact: true }).selectOption('turbo4');
+  const generation = editor.getByLabel('Generation preset', { exact: true });
+  for (const key of ['fusion-lite4', 'fusion-lite8', 'pdmd4', 'erosmax-orthfix'])
+    await expect(generation.locator(`option[value="${key}"]`)).toHaveCount(1);
+  await generation.selectOption('turbo4');
   await expect.poll(async () => (await presets()).find(s => s.id === preset.id).settings.takeCount).toBe(4);
   await editor.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(tools.getByLabel('Reel takes', { exact: true })).toHaveValue('2');

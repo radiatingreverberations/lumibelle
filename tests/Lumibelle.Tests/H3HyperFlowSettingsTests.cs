@@ -19,13 +19,14 @@ public sealed class H3HyperFlowSettingsTests : BunitContext
     [Fact]
     public async Task RemovedRecipesHaveNoInstallOrSelectionControlsAndSavingKeepsOrdinaryModels()
     {
-        var settings = new AiSettings { H3 = new() { HyperFlowLora = H3HyperFlow.DefaultCheckpoint, TenErosCompactModel = "sub/" + H3AcceleratedCheckpoints.CompactFile, SmdBaseModel = "base/" + H3SmdRecipe.BaseFile, SmdLora = "smd/" + H3SmdRecipe.AdapterFile, FastH3Model = "fast/" + H3AcceleratedCheckpoints.FastFile, PtdBaseModel = "ptd-base/" + H3SmdRecipe.BaseFile, PtdAdapter = "ptd/" + H3PtdRecipe.AdapterFile } }; H3Settings? saved = null;
+        var settings = new AiSettings { H3 = new() { HyperFlowLora = H3HyperFlow.DefaultCheckpoint, TenErosCompactModel = "sub/" + H3AcceleratedCheckpoints.Beta7File, SmdBaseModel = "base/" + H3Ref2VaBase.BaseFile, SmdLora = "smd/legacy.safetensors", FastH3Model = "fast/" + H3AcceleratedCheckpoints.FastFile, PtdBaseModel = "ptd-base/" + H3Ref2VaBase.BaseFile, PtdAdapter = "ptd/legacy.safetensors" } }; H3Settings? saved = null;
         var view = Render<VideoSettingsPanel>(p => p.Add(c => c.Settings, settings)
             .Add(c => c.SaveSettings, value => { saved = value; return Task.FromResult(true); }));
         view.WaitForAssertion(() => Assert.NotEmpty(view.FindAll("[data-preset='standard']")));
-        foreach (var key in new[] { "spectrum", "turbo8", "turbo4-075", "hyperflow" }) Assert.Empty(view.FindAll($"[data-preset='{key}']"));
+        foreach (var key in new[] { "spectrum", "turbo8", "turbo4-075", "hyperflow", "pdd", "smd4", "ptd-refasym6" }) Assert.Empty(view.FindAll($"[data-preset='{key}']"));
         Assert.Empty(view.FindAll("[data-requirement='hyperflow-lora'],[data-requirement='turbo8-lora'],[data-requirement='spectrum-nodes']"));
-        Assert.Contains("reset to Standard", view.Markup);
+        Assert.Contains(H3AcceleratedCheckpoints.Beta7Issue, view.Markup);
+        Assert.DoesNotContain("reset to Standard", view.Markup);
         await view.InvokeAsync(() => view.Find("form").TriggerEventAsync("onsubmit", EventArgs.Empty));
         Assert.NotNull(saved); Assert.Equal(settings.H3.Model, saved.Model); Assert.Equal(settings.H3.Encoder, saved.Encoder);
         Assert.Equal(settings.H3.TurboLora, saved.TurboLora); Assert.Equal(settings.H3.TenErosCompactModel, saved.TenErosCompactModel); Assert.Equal(settings.H3.SmdBaseModel, saved.SmdBaseModel); Assert.Equal(settings.H3.SmdLora, saved.SmdLora); Assert.Equal(settings.H3.FastH3Model, saved.FastH3Model); Assert.Equal(settings.H3.PtdBaseModel, saved.PtdBaseModel); Assert.Equal(settings.H3.PtdAdapter, saved.PtdAdapter);

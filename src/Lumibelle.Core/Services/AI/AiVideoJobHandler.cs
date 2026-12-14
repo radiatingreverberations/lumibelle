@@ -23,10 +23,10 @@ public sealed class AiVideoJobHandler(IShotStore shots, IVideoGenerator generato
         await ValidateInputsAsync(request, linked.Token);
         await adapter.ValidateAsync(request, linked.Token);
     }
-    public static AiVideoJobRequest Read(AiJobHeader job, JsonElement snapshot)
+    public static AiVideoJobRequest Read(AiJobHeader job, JsonElement snapshot, bool historical = false)
     {
         var request = snapshot.Deserialize<AiVideoJobRequest>(AtomicJsonFile.Options) ?? throw new WorkspaceStoreException("The captured video request is missing.");
-        AiVideoJobPolicy.Validate(request);
+        AiVideoJobPolicy.Validate(request, historical);
         var expected = Target(request);
         if (job.Kind != (request.Snapshot.Reel is null ? AiJobKind.Video : AiJobKind.ReelVideo) || job.Backend != AiBackend.ComfyUI || job.Batch?.RootId != request.BatchId ||
             job.Target != expected)

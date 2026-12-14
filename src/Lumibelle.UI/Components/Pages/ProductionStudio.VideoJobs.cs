@@ -72,7 +72,7 @@ public partial class ProductionStudio
         {
             if (_videoRequests.ContainsKey(job.Id)) continue;
             // One unreadable earlier batch must not hide the rest of the shot's history.
-            try { _videoRequests[job.Id] = AiVideoJobHandler.Read(job, await AiJobStore.ReadSnapshotAsync(job, _lifetime.Token)); }
+            try { _videoRequests[job.Id] = AiVideoJobHandler.Read(job, await AiJobStore.ReadSnapshotAsync(job, _lifetime.Token), historical: true); }
             catch (Exception e) when (e is WorkspaceStoreException or JsonException) { Logger.LogWarning(e, "Skipped unreadable video batch {Job}", job.Id); }
         }
         // Progress is display-only: keep the last reading rather than failing the page

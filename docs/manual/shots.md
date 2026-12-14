@@ -123,8 +123,10 @@ clip does not hold up the others. **New request…** reopens the clip's settings
 to change its resolution, prompt or instructions, and queues a new request with
 a new seed.
 
-10Eros Compact, SMD Ref2VA, FastH3 Omni and PTD + RefAsymOPD are available in
-[Video models](comfyui.md#presets). See the [Refine from video guide](../h3/motion-reference-promotion.md)
+Choose a current generation preset in [Video models](comfyui.md#presets).
+If a saved preset is retired, open the shot’s generation settings and select a
+replacement before generating. You can still play or export existing takes and
+use them as motion references. See the [Refine from video guide](../h3/motion-reference-promotion.md)
 for captured inputs, retries and native ComfyUI execution.
 
 ### Upscale latents (alternative)

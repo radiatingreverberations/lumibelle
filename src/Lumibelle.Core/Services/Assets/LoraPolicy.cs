@@ -1,5 +1,6 @@
 using lumibelle.Models;
 using lumibelle.Services.AI;
+using lumibelle.Services.Shots;
 using lumibelle.Services.Story;
 
 namespace lumibelle.Services.Assets;
@@ -33,12 +34,18 @@ public static class LoraPolicy
     public static bool Same(LoraReference a, LoraReference b) => Key(a) == Key(b);
     public static bool IsIdentityEdit(string file) => file.Replace('\\', '/').Split('/')[^1].StartsWith("krea2_identity_edit", StringComparison.OrdinalIgnoreCase);
     public static bool IsH3Turbo(string file) => Path.GetFileName(file.Replace('\\', '/')).StartsWith("minimax_h3_", StringComparison.OrdinalIgnoreCase) && file.Contains("turbo", StringComparison.OrdinalIgnoreCase);
-    public static bool ReservedH3(string file, H3Settings settings) => IsH3Turbo(file) || file == settings.TurboLora || file == settings.Turbo8StepLora || file == settings.LarryLora || file == settings.PddCheckpoint || file == settings.HyperFlowLora ||
-        Path.GetFileName(file.Replace('\\', '/')).Contains("ptd", StringComparison.OrdinalIgnoreCase) ||
-        Path.GetFileName(file.Replace('\\', '/')).StartsWith("SMD-MiniMax-H3-", StringComparison.OrdinalIgnoreCase) ||
-        Path.GetFileName(file.Replace('\\', '/')).Contains("hyperflow", StringComparison.OrdinalIgnoreCase) ||
-        Path.GetFileName(file.Replace('\\', '/')).Contains("pdd", StringComparison.OrdinalIgnoreCase) ||
-        Path.GetFileName(file.Replace('\\', '/')).Contains("Ref2VA-Acc", StringComparison.OrdinalIgnoreCase);
+    public static bool ReservedH3(string file, H3Settings settings) => H3EulerAdapter.All.Any(a => a.Matches(file) || a.Adapter(settings) == file) ||
+        H3PikaFlexRecipe.IsAdapter(file) || IsH3Turbo(file) || file == settings.TurboLora || file == settings.Turbo8StepLora || file == settings.LarryLora || file == settings.PddCheckpoint || file == settings.HyperFlowLora ||
+        file == settings.SmdLora || file == settings.PtdAdapter || RetiredH3Adapter(file);
+    internal static bool RetiredH3Adapter(string file)
+    {
+        var name = Path.GetFileName(file.Replace('\\', '/'));
+        return name.Contains("ptd", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("SMD-MiniMax-H3-", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("hyperflow", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("pdd", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("Ref2VA-Acc", StringComparison.OrdinalIgnoreCase);
+    }
     public static bool Invalid(LoraReference? reference) => reference is null || !Enum.IsDefined(reference.Workflow) ||
         string.IsNullOrWhiteSpace(reference.Name) || string.IsNullOrWhiteSpace(reference.FileName) || IsIdentityEdit(reference.FileName) ||
         !Uri.TryCreate(reference.ComfyUrl, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") ||

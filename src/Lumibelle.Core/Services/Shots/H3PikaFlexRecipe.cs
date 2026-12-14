@@ -13,12 +13,12 @@ public static class H3PikaFlexRecipe
     public const string AdapterHash = "DE3745CEB7D8D5C20898DD8FA3A05F1C0B00089CCD55297B2A8BAB95C766B0E0";
     // The published list; the template notes that a shorter one breaks the schedule.
     public const string Sigmas = "1.0, 0.972973, 0.923077, 0.8, 0.571429, 0.333333, 0.0";
-    public static string Model(H3Settings s) => s.PikaBaseModel ?? H3SmdRecipe.BaseFile;
+    public static string Model(H3Settings s) => s.PikaBaseModel ?? H3Ref2VaBase.BaseFile;
     public static string Adapter(H3Settings s) => s.PikaLora ?? AdapterFile;
     public static bool IsAdapter(string file) => Path.GetFileName(file.Replace('\\', '/')).Equals(AdapterFile, StringComparison.OrdinalIgnoreCase);
     public static VideoSnapshot Effective(VideoSnapshot s) => H3Presets.Key(s.Shot) == Key ? s with { Settings = s.Settings with { Model = Model(s.Settings) } } : s;
     public static Dictionary<string, object> Inputs(H3Settings s) => new() {
-        ["kind"] = "adapter", ["model"] = Model(s), ["base_sha256"] = H3SmdRecipe.BaseHash,
+        ["kind"] = "adapter", ["model"] = Model(s), ["base_sha256"] = H3Ref2VaBase.BaseHash,
         ["lora_name"] = Adapter(s), ["adapter_sha256"] = AdapterHash, ["strength_model"] = 1.0,
         ["sampler"] = "lcm", ["scheduler"] = "manual", ["sigmas"] = Sigmas, ["steps"] = 6,
         ["guider"] = "BasicGuider", ["additional_acceleration_adapter"] = false,
@@ -32,7 +32,7 @@ public static class H3PikaFlexRecipe
     public static H3PresetSetup Inspect(JsonElement root, H3Settings settings, string? baseIssue)
     {
         var files = ComfyH3Video.Options(root, "LoraLoaderModelOnly", "lora_name").Where(IsAdapter).ToArray();
-        var issue = baseIssue ?? (!H3SmdRecipe.IsBase(Model(settings)) || !ComfyH3Video.Options(root, "UNETLoader", "unet_name").Contains(Model(settings))
+        var issue = baseIssue ?? (!H3Ref2VaBase.IsBase(Model(settings)) || !ComfyH3Video.Options(root, "UNETLoader", "unet_name").Contains(Model(settings))
             ? "Select the official pruned INT8 Ref2VA base for Pika H3 Flex." : null);
         issue ??= !IsAdapter(Adapter(settings)) || !files.Contains(Adapter(settings)) ? "Select the Pika H3 Flex Ref2VA LoRA." : null;
         issue ??= H3Presets.ContractIssue(root, "LoraLoaderModelOnly", new() { ["model"] = new object[] { "1", 0 }, ["lora_name"] = Adapter(settings), ["strength_model"] = 1.0 }, ["MODEL"]);
@@ -46,9 +46,9 @@ public static class H3PikaFlexRecipe
             (H3Presets.Key(s.Shot) != Key || m.FileName != Adapter(s.Settings))))
             throw new WorkspaceStoreException("Pika H3 Flex weights must use their dedicated preset, not the optional character/style LoRA list.");
         if (H3Presets.Key(s.Shot) != Key) return;
-        if (s.Settings.Model != Model(s.Settings) || !H3SmdRecipe.IsBase(s.Settings.Model) || !IsAdapter(Adapter(s.Settings)))
+        if (s.Settings.Model != Model(s.Settings) || !H3Ref2VaBase.IsBase(s.Settings.Model) || !IsAdapter(Adapter(s.Settings)))
             throw new WorkspaceStoreException("Pika H3 Flex requires its separately selected official pruned INT8 base and Ref2VA LoRA.");
-        if (recipe.ProbeAvailable && (recipe.Models.FirstOrDefault(m => m.Category == "diffusion_models")?.Sha256 != H3SmdRecipe.BaseHash ||
+        if (recipe.ProbeAvailable && (recipe.Models.FirstOrDefault(m => m.Category == "diffusion_models")?.Sha256 != H3Ref2VaBase.BaseHash ||
             adapterActive && recipe.Models.FirstOrDefault(m => m.Category == "loras" && m.FileName == Adapter(s.Settings))?.Sha256 != AdapterHash))
             throw new WorkspaceStoreException("Pika H3 Flex weights do not match the published pruned INT8 base and Ref2VA LoRA. Select the published files and capture a new request.");
     }

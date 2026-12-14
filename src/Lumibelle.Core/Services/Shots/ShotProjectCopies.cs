@@ -354,7 +354,7 @@ public sealed class ShotProjectCopyStore(ProjectFiles files, IShotStore shots, I
         foreach (var take in package.Takes) {
             var stored = original.Takes.Single(t => t.Id == take.Id);
             var job = queue?.Jobs.FirstOrDefault(j => j.Id == stored.AiJobId);
-            var request = stored.CopyRequest ?? (job is null ? null : AiVideoJobHandler.Read(job, await jobs!.ReadSnapshotAsync(job.Id, ct)));
+            var request = stored.CopyRequest ?? (job is null ? null : AiVideoJobHandler.Read(job, await jobs!.ReadSnapshotAsync(job.Id, ct), historical: true));
             if (request is null) continue; // Older imported takes can still be played, trimmed and extended.
             if (request.BatchId != take.RunId || AssetReusePolicy.Hash(request.Snapshot) != AssetReusePolicy.Hash(take.Snapshot))
                 throw new WorkspaceStoreException("A saved take does not match its captured inputs. Review it before copying.");

@@ -41,6 +41,9 @@ public static class MotionReferencePolicy
     // Why these reviewed options cannot be queued, or null. Shared settings that do not fit one row surface here.
     public static string? Issue(MotionReferenceOptions options)
     {
+        if (options.Generation is { } captured && H3AcceleratedCheckpoints.CapturedSettingsIssue(options.GenerationPreset, captured.Settings) is { } unavailable)
+            return unavailable;
+        if (H3Presets.Retired(options.GenerationPreset)) return H3Presets.RemovedIssue(options.GenerationPreset);
         if (!H3Presets.Offered.Contains(options.GenerationPreset)) return "Choose a supported H3 generation preset.";
         var draft = options.Draft; var media = draft.Source.Media;
         if (string.IsNullOrWhiteSpace(draft.Shot.Title) && draft.Reel is not null) return "Name the new reel.";
@@ -67,6 +70,8 @@ public static class MotionReferencePolicy
     {
         if (options.Generation is not { } captured) return;
         var settings = captured.Settings;
+        if (H3AcceleratedCheckpoints.CapturedSettingsIssue(options.GenerationPreset, settings) is { } issue)
+            throw new WorkspaceStoreException(issue);
         var model = H3Presets.Model(options.GenerationPreset, settings);
         Require(model, check.InstalledModels);
         Require(settings.Encoder, check.InstalledEncoders);

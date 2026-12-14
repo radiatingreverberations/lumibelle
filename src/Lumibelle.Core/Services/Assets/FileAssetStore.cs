@@ -224,8 +224,6 @@ public sealed partial class FileAssetStore(ProjectFiles files, TimeProvider cloc
     {
         var library = await Documents.LoadAsync(directory, projectId, ct);
         Validate(library, projectId);
-        foreach (var draft in library.ReelDrafts.GroupBy(d => (d.AssetId, d.LookId)).Select(g => g.Last()).Where(d => d.ResolvedJobs.Count == 0))
-            lumibelle.Services.Shots.H3PresetMigrations.Apply(draft);
         // Not only a copy: it also normalizes Trash entries (their owner snapshots carry no images).
         return library.Copy();
     }

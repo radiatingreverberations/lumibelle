@@ -575,9 +575,9 @@ else
                 <details class="setup-menu"><summary>Setup options</summary><div><label>Setup name<input maxlength="200" @bind:get="composition.Name" @bind:set="v => EditComposition(c => c.Name = v ?? string.Empty)" @bind:event="oninput" /></label><div class="shots-actions"><button @onclick="NewComposition">New setup</button><button @onclick="DuplicateComposition">Duplicate setup</button><button @onclick="ArchiveComposition">@(ActiveGlobalSetup?.Archived == true ? "Restore setup" : "Archive setup")</button></div><label class="check-row"><input type="checkbox" @bind="_showArchived" />Show archived</label></div></details>
             </div>
             <p class="field-hint">Shared across all shots and projects. Changes update this setup for future generations. Prompts and references stay with each shot; saved takes keep their original settings.</p>
-<button @onclick="CheckVideo">Check video models</button>                    <section class="shot-generation"><h3>Preset settings</h3><label>Generation preset<select aria-label="Generation preset" value="@H3Presets.Key(shot)" @onchange="ChangeQuality">@foreach (var key in H3Presets.Choices(H3Presets.Key(shot))) { <option value="@key">@H3Presets.ChoiceLabel(key)</option> }</select></label>
-                        <p class="field-hint">@H3Presets.Help(H3Presets.Key(shot))</p>
-                        @if (shot.GenerationPresetMigration is { } migration) { <p role="status">@migration</p> }
+<button @onclick="CheckVideo">Check video models</button>                    <section class="shot-generation"><h3>Preset settings</h3><label>Generation preset<select aria-label="Generation preset" value="@H3Presets.Key(shot)" @onchange="ChangeQuality">@foreach (var key in H3Presets.Choices(H3Presets.Key(shot))) { <option value="@key" disabled="@H3Presets.Retired(key)">@H3Presets.ChoiceLabel(key)</option> }</select></label>
+                        @if (PresetIssue is { } presetIssue) { <p role="status">@presetIssue</p> }
+                        else { <p class="field-hint">@H3Presets.Help(H3Presets.Key(shot))</p> }
                         <a href="@(AiSettingsNavigation.Link(Navigation, "video", Id, "shots"))">Preset setup and video models</a>
 
                         @if (_loraSettings is { } loraSettings)
@@ -589,7 +589,7 @@ else
                                 ManageUrl="@(AiSettingsNavigation.Link(Navigation, "loras", Id, "shots"))" ProjectSettingsUrl="@(ProjectLink(Id, "/settings"))" />
                         }
                         @if (_loraError is not null) { <p role="alert">@_loraError</p> }
-                        <details><summary>Advanced</summary><label>Seed (optional)<input type="number" min="0" @bind:get="Current!.Seed" @bind:set="value => EditComposition(c => c.Seed = value)" /></label>@if (H3Presets.Key(shot) is "turbo8" or "pdd") { <p class="field-hint">Euler · video shift 12 · audio shift 3 · LoRA strength 1</p> }</details>
+                        <details><summary>Advanced</summary><label>Seed (optional)<input type="number" min="0" @bind:get="Current!.Seed" @bind:set="value => EditComposition(c => c.Seed = value)" /></label></details>
                         <label>Default resolution<select aria-label="Default resolution" value="@PresetResolution" @onchange="ChangeDefaultResolution">@foreach (var resolution in VideoResolutions.Choices) { <option value="@VideoResolutions.Key(resolution)">@VideoResolutions.Option(EffectiveAspect(shot), resolution)</option> }<option value="upscaled">Upscaled preview</option></select></label>
                         <p class="field-hint">Explore a few takes at Quick or Preview, then regenerate your favorite at Detail or Native with its seed retained.</p>
                         <label class="check-row"><input type="checkbox" checked="@shot.SaveLosslessFrames" @onchange="e => Edit(s => s.SaveLosslessFrames = e.Value is true)" />Save lossless frames</label>
@@ -642,7 +642,8 @@ else
             }
             <aside class="shot-bulk-settings" aria-label="Batch settings">
                 <h3>Batch settings</h3>
-                <label>Preset<select aria-label="Bulk generate preset" disabled="@BulkGenerateLocked" @bind="_bulkGeneratePreset">@foreach (var key in H3Presets.Choices(_bulkGeneratePreset)) { <option value="@key">@H3Presets.ChoiceLabel(key)</option> }</select></label>
+                <label>Preset<select aria-label="Bulk generate preset" disabled="@BulkGenerateLocked" @bind="_bulkGeneratePreset">@foreach (var key in H3Presets.Choices(_bulkGeneratePreset)) { <option value="@key" disabled="@H3Presets.Retired(key)">@H3Presets.ChoiceLabel(key)</option> }</select></label>
+                @if (H3Presets.Retired(_bulkGeneratePreset)) { <p role="status">@H3Presets.RemovedIssue(_bulkGeneratePreset)</p> }
                 <label>Resolution<select aria-label="Bulk generate resolution" disabled="@BulkGenerateLocked" @bind="_bulkGenerateResolution">
                     <option value="current">Each shot's own resolution</option>
                     @foreach (var resolution in VideoResolutions.Choices) { <option value="@VideoResolutions.Key(resolution)">@VideoResolutions.Label(resolution)</option> }

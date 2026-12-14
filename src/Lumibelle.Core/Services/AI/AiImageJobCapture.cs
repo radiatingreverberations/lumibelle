@@ -1,6 +1,7 @@
 using System.Text.Json;
 using lumibelle.Models;
 using lumibelle.Services.Assets;
+using lumibelle.Services.Shots;
 using lumibelle.Services.Story;
 
 namespace lumibelle.Services.AI;
@@ -117,6 +118,8 @@ public sealed class AiImageJobCapture(IAiSettingsStore settings, IProjectStore p
                 : await ComfyReferenceImageEditor.PrepareSourcePngAsync(media.Content, crop, ct);
             inputs.Add(new(reference.Reference, crop, reference.Context, png));
         }
+        if (configured.DefaultImageWorkflow == ImageWorkflow.MiniMaxH3)
+            configured = configured with { H3 = H3AcceleratedCheckpoints.PinCompact(H3ImagePolicy.Preset(edit), configured.H3) };
         var kind = edit is null ? AiJobKind.ImageCreate : AiJobKind.ImageEdit;
         var request = new AiImageJobRequest(1, id, projectId, assetId, library.Revision, configured,
             AiImageJobPolicy.Profile(configured.DefaultImageWorkflow, edit is not null), create, edit, inputs, applied) { Codex = codexCapture, Regional = regional, OriginalPrompt = VisualStyles.Brief(style).Length > 0 ? originalPrompt : null };

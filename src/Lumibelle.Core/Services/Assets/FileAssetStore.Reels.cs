@@ -72,7 +72,7 @@ public sealed partial class FileAssetStore : IAssetReelStore
 
     public async Task<ReferenceReelDraft> SaveDraftAsync(Guid project, ReferenceReelDraft draft, long expectedRevision, CancellationToken ct = default)
     {
-        draft = draft.Copy(); H3PresetMigrations.Apply(draft); ReferenceReels.Validate(draft);
+        draft = draft.Copy(); ReferenceReels.Validate(draft);
         var directory = await files.DirectoryAsync(project, ct); using var gate = await ProjectFiles.LockAsync(directory, ct);
         var current = await ReadAsync(directory, project, ct); ReferenceReels.ValidateOwner(draft, ReelOwner(current, draft.AssetId, draft.LookId));
         var old = current.ReelDrafts.SingleOrDefault(d => d.Id == draft.Id);

@@ -292,21 +292,32 @@ test('paused seeking without presented-frame callbacks requires the archived fra
   await expect(player.getByRole('button', { name: 'Save frame', exact: true })).toBeFocused();
 });
 
-test('a shot on retired 8-step Turbo is reset to Standard with a notice, and one more take preserves its captured sampling', async ({ page, request }) => {
+test('a shot on retired 8-step Turbo requires a replacement, and one more take preserves its captured sampling', async ({ page, request }) => {
   test.setTimeout(80000);
   const { project, state } = await setup(page, request);
   const quality = page.getByRole('combobox', { name: 'Generation preset', exact: true });
   await toolsTab(page, 'Generate');
   await page.getByLabel('Save lossless frames', { exact: true }).check();
   await expect.poll(async () => (await state()).shots[0].saveLosslessFrames).toBe(true);
-  // Turbo 8 is retired: it is no longer offered, and a shot saved with it opens on Standard and says why.
-  await expect(quality.locator('option[value=turbo8]')).toHaveCount(0);
-  await request.post(`/fixtures/${project.id}/shot-preset?key=turbo8`);
-  await page.reload();
-  await expect(page.locator('.shots-heading')).toHaveAttribute('data-interactive', 'true');
-  await toolsTab(page, 'Generate');
-  await expect(quality).toHaveValue('standard');
-  await expect(page.locator('.shot-generation')).toContainText('Turbo · 8 steps was removed. This setup has been reset to Standard.');
+  for (const [key, suggestion] of [
+    ['pdd', 'Turbo Fusion Lite 8'], ['smd4', 'Turbo Fusion Lite 4'],
+    ['ptd-refasym6', 'Pika H3 Flex'], ['turbo8', 'Turbo Fusion Lite 8']
+  ]) {
+    const option = quality.locator('option[value="' + key + '"]');
+    await expect(option).toHaveCount(0);
+    const saved = await request.post('/fixtures/' + project.id + '/shot-preset?key=' + key);
+    expect(saved.ok()).toBe(true);
+    await page.reload();
+    await expect(page.locator('.shots-heading')).toHaveAttribute('data-interactive', 'true');
+    await toolsTab(page, 'Generate');
+    await expect(quality).toHaveValue(key);
+    await expect(option).toHaveJSProperty('disabled', true);
+    await expect(page.locator('.shot-generation')).toContainText('was removed. Choose ' + suggestion);
+    await expect(page.getByRole('button', { name: 'Generate takes', exact: true })).toBeDisabled();
+    expect((await state()).shots[0].generationPreset).toBe(key);
+  }
+  await quality.selectOption('standard');
+  await expect.poll(async () => (await state()).shots[0].generationPreset).toBe('standard');
   await expect(quality.locator('option[value=turbo8]')).toHaveCount(0);
   await composeProduction(page);
   await generateTakes(page);

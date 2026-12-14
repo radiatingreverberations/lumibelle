@@ -94,13 +94,9 @@ rejected drafts and unsuccessful promotions, not only successful latency.
 Draft/promotion attempts use the reserved hour. Required baseline controls may
 finish against the shared 120-minute total, reducing the remaining candidate budget.
 
-After acceptance, prioritize 10Eros Beta7 Compact, then SMD Ref2VA 4-step. FastH3
-Omni, PTD + RefAsymOPD, and runtime cache/attention experiments follow only when
-earlier results justify them. 10Eros HQ is optional. Weight-file sizes are not
-VRAM requirements. Retired-preset removal and migration belong to that later
-phase. The [30 October trial](promotion-feasibility-2026-10-30.md) passed the
-original gate and advanced to Compact and SMD; the user extended that trial's
-budget by one hour. Removed recipes now migrate editable setups to Standard,
-while saved takes keep their historical evidence.
+The [30 October trial](promotion-feasibility-2026-10-30.md) advanced to Beta7
+Compact and SMD. Those recipes have since retired. Saved setups keep their
+original selection. Choose a [current preset](generation-presets.md) for a new
+request. A saved clip can still guide a fresh Standard render.
 
 Both primary candidate finals were accepted. GPU benchmarking then ended at the user's request; remaining preset implementation continued using CPU and contract checks.

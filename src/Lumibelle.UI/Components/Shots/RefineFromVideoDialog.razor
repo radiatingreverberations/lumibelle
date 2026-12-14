@@ -19,9 +19,10 @@
     <section class="refine-shared" aria-label="Shared settings">
         <div class="refine-shared-heading"><h3>@(_rows.Count == 1 ? "Settings" : "Shared settings")</h3><span>One result per clip · random seed</span></div>
         <label class="refine-field">H3 generation preset<select aria-label="H3 generation preset" value="@_preset" @onchange="ChangePreset" disabled="@_queueing">
-            @foreach (var key in H3Presets.Offered) { <option value="@key">@H3Presets.ChoiceLabel(key)</option> }
+            @foreach (var key in H3Presets.Choices(_preset)) { <option value="@key" disabled="@H3Presets.Retired(key)">@H3Presets.ChoiceLabel(key)</option> }
         </select></label>
-        @if (_settings is { } configured) { <p class="refine-models">@H3Presets.Model(_preset, configured.H3)</p> }
+        @if (H3Presets.Retired(_preset)) { <p role="status">@H3Presets.RemovedIssue(_preset)</p> }
+        else if (_settings is { } configured) { <p class="refine-models">@H3Presets.Model(_preset, configured.H3)</p> }
         <label class="refine-field">Batch LoRAs<select aria-label="Batch LoRA policy" @bind="_loraMode" disabled="@_queueing">
             <option value="add">Add to source LoRAs</option><option value="replace">Replace source LoRAs</option>
         </select></label>
@@ -283,7 +284,7 @@
             SaveLatents: row.SaveLatents ?? _saveLatents, SaveLosslessFrames: SaveFrames(row), KeepKeyframes: PickedKeyframes(row) > 0 && row.KeepKeyframes)
             { GenerationPreset = _preset, Generation = _priorGeneration };
     }
-    private void ChangePreset(ChangeEventArgs e) { _preset = e.Value?.ToString() ?? "standard"; _priorGeneration = null; _ = CheckModels(false); }
+    private void ChangePreset(ChangeEventArgs e) { if (e.Value?.ToString() is not { } key || !H3Presets.Offered.Contains(key)) return; _preset = key; _priorGeneration = null; _ = CheckModels(false); }
     private void InsertTrigger(string trigger) { if (!string.IsNullOrWhiteSpace(trigger)) _instructions = _instructions.TrimEnd() + "\n" + trigger; }
     private string? Issue(Row row) => row.LoadError ?? (row.Draft is null ? null : Options(row) is { } options ? MotionReferencePolicy.Issue(options)
         : "The source clip is larger than the available output presets.") ?? EffectiveLoras(row).Where(l => l.Enabled && l.Strength != 0)

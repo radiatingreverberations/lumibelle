@@ -235,6 +235,7 @@ public partial class ReferenceReelsPanel
     }
     private string FramingPlan { get { try { return _draft is null ? "" : ReferenceReels.Views(_draft); } catch (WorkspaceStoreException e) { return e.Message; } } }
     private bool HasPromptPair => _draft is not null && !string.IsNullOrWhiteSpace(_draft.Prompt) && !string.IsNullOrWhiteSpace(_draft.UseGuidance);
+    private string? PresetIssue => _draft is null ? null : H3Presets.UnavailableIssue(H3Presets.Key(ReferenceReels.Inputs(_draft)), _loraSettings?.H3);
     private string? ValidationIssue { get { if (_draft is null || _draft.Prompt.Length == 0) return null; try { ReferenceReels.Validate(_draft, true); return null; } catch (WorkspaceStoreException e) { return e.Message; } } }
     private string? DraftPromptWarning => _draft is null ? null : ReferenceReels.PromptWarning(new(_draft.Prompt, _draft.UseGuidance), _draft);
     private string? _reviewWarning;
@@ -446,7 +447,7 @@ public partial class ReferenceReelsPanel
         try
         {
             if (job.Kind == AiJobKind.ReelVideo)
-            { _videoJob = job; _videoRequest = AiVideoJobHandler.Read(job, await JobStore.ReadSnapshotAsync(job.Id)); return; }
+            { _videoJob = job; _videoRequest = AiVideoJobHandler.Read(job, await JobStore.ReadSnapshotAsync(job.Id), historical: true); return; }
             await Flush();
             _reviewJob = job; _reviewRequest = AiTextJobHandler.Read(job, await JobStore.ReadSnapshotAsync(job.Id));
             var request = _reviewRequest.Payload<ReelCompositionRequest>();

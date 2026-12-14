@@ -9,8 +9,20 @@ public sealed class H3RequirementTests
     {
         DiscoverySucceeded = true, Nodes = nodes.ToHashSet(),
         InstalledModels = [s.Model, "custom/renamed-ref2va.safetensors"], InstalledEncoders = [s.Encoder], InstalledVaes = [s.VideoVae],
-        InstalledLoras = [s.TurboLora], LatentUpscalers = [], Presets = [new("pdd", null, [H3Presets.PddCheckpoint])]
+        InstalledLoras = [s.TurboLora], LatentUpscalers = []
     };
+
+    [Theory]
+    [InlineData("archived/SMD-MiniMax-H3-Ref2VA-4step.safetensors")]
+    [InlineData("ptd_h3_ref2va_refasymopd_6step_int8.safetensors")]
+    [InlineData("MiniMax-H3-Ref2VA-Acc-8Step.safetensors")]
+    public void RetiredWeightsCannotBeSelectedAsTurbo(string file)
+    {
+        var settings = new H3Settings();
+        var catalog = Catalog(settings) with { InstalledLoras = [file, settings.TurboLora] };
+        Assert.Equal([settings.TurboLora], H3Requirements.Installed(H3Requirements.TurboLora, catalog));
+        Assert.Contains("removed", H3Policy.TurboFileIssue(file, 4));
+    }
 
     [Fact]
     public void StatusSaysWhetherTheChosenFileIsInstalledAndSuggested()
@@ -20,9 +32,7 @@ public sealed class H3RequirementTests
         var catalog = Catalog(s, H3Requirements.LarryNodes.Node!);
         Assert.Equal(H3RequirementState.Installed, H3Requirements.Status(H3Requirements.Model, s, catalog).State);
         Assert.Equal(H3RequirementState.Missing, H3Requirements.Status(H3Requirements.AudioVae, s, catalog).State);
-        Assert.Equal(H3RequirementState.Installed, H3Requirements.Status(H3Requirements.PddFile, s, catalog).State);
         Assert.Equal(H3RequirementState.Installed, H3Requirements.Status(H3Requirements.LarryNodes, s, catalog).State);
-        Assert.Equal(H3RequirementState.Missing, H3Requirements.Status(H3Requirements.PddNodes, s, catalog).State);
         // A renamed or community file is allowed, but it isn't one Lumibelle suggests.
         H3Requirements.Select(H3Requirements.Model, s, "custom/renamed-ref2va.safetensors");
         Assert.Equal("custom/renamed-ref2va.safetensors", s.Model);

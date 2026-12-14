@@ -142,14 +142,22 @@ public sealed partial class McpEndpointTests : IAsyncLifetime
         var generator = (Lumibelle.Testing.MockVideoGenerator)_app.Services.GetRequiredService<IVideoGenerator>();
         var catalog = await generator.CheckAsync(new AiSettings(), Ct);
         const string compact = H3AcceleratedCheckpoints.Compact;
-        string[] installed = [$"other/{H3AcceleratedCheckpoints.CompactFile}"];
-        generator.Catalog = catalog with { Presets = [new(compact, "Select the installed checkpoint.", installed)] };
+        string[] installed = ["h3/" + H3AcceleratedCheckpoints.CompactV1File];
+        generator.Catalog = catalog with { Presets = [new(compact, "Select the installed checkpoint.", installed), .. catalog.Presets.Where(p => p.Key != compact)] };
         await using var client = await ConnectAsync(await EnableAsync());
         var options = await CallAsync(client, "list_video_options", new { });
         var preset = options.GetProperty("presets").EnumerateArray().Single(p => p.GetProperty("key").GetString() == compact);
         Assert.False(preset.GetProperty("ready").GetBoolean());
-        Assert.Equal(H3AcceleratedCheckpoints.CompactFile, preset.GetProperty("configuredPresetFile").GetString());
+        Assert.Equal(H3AcceleratedCheckpoints.CompactV1File, preset.GetProperty("configuredPresetFile").GetString());
         Assert.Equal(installed, preset.GetProperty("installedPresetFiles").Deserialize<string[]>());
+        foreach (var key in new[] { "fusion-lite4", "fusion-lite8", "pdmd4", "erosmax-orthfix" })
+        {
+            var entry = options.GetProperty("presets").EnumerateArray().Single(p => p.GetProperty("key").GetString() == key);
+            var expected = key == "erosmax-orthfix" ? H3AcceleratedCheckpoints.OrthfixCompactFile : H3EulerAdapter.Find(key)!.File;
+            Assert.Equal(expected, entry.GetProperty("configuredPresetFile").GetString());
+            Assert.Equal(key != "pdmd4", entry.GetProperty("ready").GetBoolean());
+            Assert.Contains(entry.GetProperty("installedPresetFiles").EnumerateArray(), f => f.GetString()!.EndsWith(expected));
+        }
 
         generator.Catalog = catalog with { DiscoverySucceeded = false };
         options = await CallAsync(client, "list_video_options", new { });

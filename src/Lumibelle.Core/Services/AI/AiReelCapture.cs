@@ -23,6 +23,7 @@ public sealed partial class AiReelCapture(IAssetStore assets, IAssetReelStore re
         draft.CapturedVisualStyle = await VisualStyles.CaptureAsync(project, owner, draft.VisualStyle, preferences, ct);
         var character = LookPolicy.Capture(owner, draft.LookId); LookPolicy.ValidateTarget(library, character);
         var configured = ShotCopy.Of(capturedSettings ?? await settings.LoadAsync(ct)); var inputs = ReferenceReels.Inputs(draft);
+        if (H3Presets.UnavailableIssue(H3Presets.Key(inputs), configured.H3) is { } unavailable) throw new WorkspaceStoreException(unavailable);
         var check = await generator.CheckAsync(configured, ct);
         if (!check.Ready(inputs)) throw new WorkspaceStoreException(check.Issue(inputs));
         var loras = H3Loras.Selections(inputs).Any(l => l.Enabled && l.Strength != 0)

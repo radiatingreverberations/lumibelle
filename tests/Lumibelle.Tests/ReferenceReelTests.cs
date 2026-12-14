@@ -202,7 +202,7 @@ public sealed class ReferenceReelTests
     }
     [Theory]
     [InlineData("standard")] [InlineData("turbo4")]
-    [InlineData("larry")] [InlineData("pdd")]
+    [InlineData("larry")]
     public void CutsReachTheRealWorkflowWithoutHiddenCoverage(string preset)
     {
         var draft = Recipe(ReelFraming.ThreeAngles); var pair = ReferenceReels.Preset(draft); draft.Prompt = pair.Prompt; draft.UseGuidance = pair.UseGuidance;
