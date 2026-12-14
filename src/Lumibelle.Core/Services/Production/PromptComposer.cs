@@ -21,12 +21,11 @@ public static partial class PromptComposer
         "Leave background score cues out of every part of the prompt, including cues from earlier shots, the current prompt or revision notes.";
 
     private const string HeadingStart = @"^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?";
-    private const string HeadingEnd = @"(?:\*\*)?[ \t]*:";
-    // Match known H3 headings first. Dialogue and other headings make a score unsafe to replace.
-    private const string Dialogue = @"<d>(?:(?!<d>).)*?</d>|</?d>";
-    private const string OtherHeading = @"^[ \t]*(?:#{1,6}[ \t]+|\*\*|\w[\w \t-]*:)";
+    private const string HeadingEnd = @"(?:\*\*)?[ \t]*:(?:\*\*)?";
+    // Skip complete dialogue blocks so that spoken text can never become a heading.
+    private const string Dialogue = @"(?<speech><d>(?:(?!<d>).)*?</d>)|(?<unpaired></?d>)";
     private static readonly Regex PromptBoundary = new(
-        $@"{HeadingStart}(?:{string.Join("|", ProductionPolicy.Sections.Select(HeadingLabel))}){HeadingEnd}|(?<review>{Dialogue}|{OtherHeading})",
+        $@"{Dialogue}|{HeadingStart}(?:{string.Join("|", ProductionPolicy.Sections.Select(HeadingLabel))}){HeadingEnd}",
         RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static string HeadingLabel(string name)
@@ -37,25 +36,28 @@ public static partial class PromptComposer
 
     private static PromptCompositionResult WithDefaultScore(PromptCompositionResult result)
     {
+        PromptCompositionResult ForReview() => result with { Notes = [.. result.Notes,
+            "Review non_diegetic_music before generating. The music cue could not be separated safely, so the draft was left unchanged."] };
+
         var prompt = result.Prompt;
+        var sections = PromptBoundary.Matches(prompt).Where(m => !m.Groups["speech"].Success).ToArray();
         var body = new StringBuilder(prompt.Length);
         var start = 0;
-        var inScore = false;
-        foreach (Match token in PromptBoundary.Matches(prompt))
+        for (var i = 0; i < sections.Length; i++)
         {
-            if (token.Groups["review"].Success)
-            {
-                if (inScore)
-                    return result with { Notes = [.. result.Notes,
-                        "Review non_diegetic_music before generating. It may include dialogue or another section, so the draft was left unchanged."] };
-                continue;
-            }
+            var heading = sections[i];
+            if (heading.Groups["unpaired"].Success) return ForReview();
+            if (!heading.Groups["score"].Success) continue;
 
-            if (!inScore) body.Append(prompt, start, token.Index - start);
-            start = token.Index;
-            inScore = token.Groups["score"].Success;
+            // Replace only an isolated cue. Never try to parse extra lines or markup as music.
+            var end = i + 1 < sections.Length ? sections[i + 1].Index : prompt.Length;
+            var cue = prompt[(heading.Index + heading.Length)..end].Trim();
+            if (cue.IndexOfAny(['\r', '\n', '<', ':']) >= 0 || cue.StartsWith('#') || cue.StartsWith("**", StringComparison.Ordinal))
+                return ForReview();
+            body.Append(prompt, start, heading.Index - start);
+            start = end;
         }
-        if (!inScore) body.Append(prompt, start, prompt.Length - start);
+        body.Append(prompt, start, prompt.Length - start);
         var text = body.ToString();
         ProductionPolicy.ValidateGenerationPrompt(text);
         var separator = text.EndsWith('\n') ? "\n" : "\n\n";

@@ -21,10 +21,13 @@ public sealed partial class ShotTests
     [InlineData("Riley (S1) says <d>[English] Hello.")]
     [InlineData("\nStrings.\n\n## Camera\nSlow push-in.")]
     [InlineData("Strings.\r\nCamera direction: Slow push-in.")]
-    public void AmbiguousScoreLeavesTheWholeDraftForReview(string mixed)
+    [InlineData("Strings.\n\nCamera (close-up): Slow push-in.")]
+    [InlineData("Strings.\n\nSlow push-in.")]
+    [InlineData("end of label.", "Mira says <d>[English] Read this:")]
+    public void AmbiguousScoreLeavesTheWholeDraftForReview(string mixed, string summary = "Rain.")
     {
         var request = SoundRequest(Ready());
-        var prompt = $"summary:\nRain.\n\nnon_diegetic_music: {mixed}";
+        var prompt = $"summary:\n{summary}\n\nnon_diegetic_music: {mixed}";
         var raw = SoundResponse(prompt);
 
         var parsed = PromptComposer.Parse(raw, request);
