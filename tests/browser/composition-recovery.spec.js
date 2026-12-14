@@ -17,17 +17,17 @@ async function failed(page, request, recovery, missingSound = false, numberWords
   return { id, jobId: job.id };
 }
 
-for (const narrow of [false, true]) test(`recover a non-template saved response unchanged (${narrow ? 'narrow' : 'desktop'})`, async ({ page, request }) => {
+for (const narrow of [false, true]) test(`recover a saved response with only the music default added (${narrow ? 'narrow' : 'desktop'})`, async ({ page, request }) => {
   await page.setViewportSize({ width: narrow ? 390 : 1173, height: narrow ? 844 : 1000 });
   const { id } = await failed(page, request, 'GenerateAgain', true);
-  await expect(pane(page)).toContainText('Missing H3 sections: overall_soundscape, non_diegetic_music.');
+  await expect(pane(page)).toContainText('Missing H3 sections: overall_soundscape.');
   await expect(pane(page).locator('.composition-sound-recovery')).toHaveCount(0);
   const recover = pane(page).getByRole('button', { name: 'Recover response as draft', exact: true });
   await recover.focus(); await expect(recover).toBeInViewport(); await recover.press('Enter');
   const prompt = page.getByLabel('H3 prompt', { exact: true });
   await expect(prompt).toContainText('detailed_description:');
   await expect(prompt).not.toContainText('overall_soundscape:');
-  await expect(prompt).not.toContainText('non_diegetic_music:');
+  await expect(prompt).toContainText('non_diegetic_music: No non-diegetic music.', { useInnerText: true });
   await expect(recover).not.toBeVisible();
   expect(await jobs(request, id)).toHaveLength(1);
   // One Undo restores the prior empty draft and its retained response.
@@ -36,6 +36,7 @@ for (const narrow of [false, true]) test(`recover a non-template saved response 
   await recover.click(); await expect(prompt).toContainText('detailed_description:');
   await page.reload(); await expect(prompt).toContainText('detailed_description:');
   await expect(prompt).not.toContainText('overall_soundscape:');
+  await expect(prompt).toContainText('non_diegetic_music: No non-diegetic music.', { useInnerText: true });
   expect(await jobs(request, id)).toHaveLength(1);
   await expect(page.locator('#blazor-error-ui')).not.toBeVisible();
 });
@@ -50,7 +51,7 @@ for (const narrow of [false, true]) test(`manually accept freeform text after a 
   await expect(accept).toBeDisabled();
   await pane(page).getByRole('button', { name: 'Recover response as draft', exact: true }).click();
   const prompt = page.getByLabel('H3 prompt', { exact: true });
-  const text = 'A quiet morning. Riley enters, smiles, and says hello.\nKeep the camera still.';
+  const text = 'A quiet morning. Riley enters, smiles, and says hello.\nKeep the camera still.\n\nnon_diegetic_music:\nNo non-diegetic music.';
   await expect(prompt).toHaveText(text, { useInnerText: true });
   await expect(pane(page)).toContainText('this does not block saving or generation');
   await expect(accept).toBeEnabled();
@@ -86,14 +87,14 @@ test('accepting a manual edit clears the failed request from the prompt toolbar'
 for (const narrow of [false, true]) test(`recover a falsely rejected written duration unchanged (${narrow ? 'narrow' : 'desktop'})`, async ({ page, request }) => {
   await page.setViewportSize({ width: narrow ? 390 : 1173, height: narrow ? 844 : 1000 });
   const { id } = await failed(page, request, 'GenerateAgain', false, true);
-  await expect(pane(page)).toContainText('Recover the saved response unchanged');
+  await expect(pane(page)).toContainText('Recover the saved response as an editable draft.');
   await expect(pane(page).getByRole('alert')).toHaveCount(0);
   await expect(pane(page).locator('.composition-sound-recovery')).toHaveCount(0);
   const recover = pane(page).getByRole('button', { name: 'Recover response as draft', exact: true });
   await recover.focus(); await expect(recover).toBeInViewport(); await recover.press('Enter');
   const prompt = page.getByLabel('H3 prompt', { exact: true });
   await expect(prompt).toContainText('eight seconds');
-  await expect(page.getByText('Recovered the saved response unchanged.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Recovered the saved response as a draft.', { exact: false })).toBeVisible();
   expect(await jobs(request, id)).toHaveLength(1);
   await page.getByRole('button', { name: 'Undo', exact: true }).first().click();
   await expect(prompt).toHaveText(''); await expect(recover).toBeVisible();

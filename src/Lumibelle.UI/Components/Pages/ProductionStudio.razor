@@ -483,7 +483,7 @@ else
                                         <p>The AI response is saved but is missing its final sound sections. Recover its visual text with these saved shot settings, then review the draft. No new AI request is needed.</p>
                                         <details class="composition-sound-recovery" open><summary>Sound sections to restore</summary><pre class="shot-source">@recovery.AddedText</pre></details>
                                     }
-                                    else { <p>Recover the saved response unchanged as an editable draft. Review notes do not prevent you from accepting it. No new AI request is needed.</p> }
+                                    else { <p>Recover the saved response as an editable draft. Review notes do not prevent you from accepting it. No new AI request is needed.</p> }
                                     @foreach (var note in recovery.Result.Notes) { <p class="field-hint" role="status">Review note: @note</p> }
                                     <button disabled="@_compositionBusy" @onclick="RecoverCompositionResponse">Recover response as draft</button>
                                 }

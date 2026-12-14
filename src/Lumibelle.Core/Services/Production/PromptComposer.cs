@@ -22,9 +22,11 @@ public static partial class PromptComposer
 
     private const string HeadingStart = @"^[ \t]*(?:#{1,6}[ \t]+)?(?:\*\*)?";
     private const string HeadingEnd = @"(?:\*\*)?[ \t]*:";
-    // Quoted headings are speech. A stray dialogue tag in a score is enough to require review.
-    private static readonly Regex DialogueOrHeading = new(
-        $@"(?<speech><d>(?:(?!<d>).)*?</d>|</?d>)|{HeadingStart}(?:{string.Join("|", ProductionPolicy.Sections.Select(HeadingLabel))}){HeadingEnd}",
+    // Match known H3 headings first. Dialogue and other headings make a score unsafe to replace.
+    private const string Dialogue = @"<d>(?:(?!<d>).)*?</d>|</?d>";
+    private const string OtherHeading = @"^[ \t]*(?:#{1,6}[ \t]+|\*\*|\w[\w \t-]*:)";
+    private static readonly Regex PromptBoundary = new(
+        $@"{HeadingStart}(?:{string.Join("|", ProductionPolicy.Sections.Select(HeadingLabel))}){HeadingEnd}|(?<review>{Dialogue}|{OtherHeading})",
         RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static string HeadingLabel(string name)
@@ -39,13 +41,13 @@ public static partial class PromptComposer
         var body = new StringBuilder(prompt.Length);
         var start = 0;
         var inScore = false;
-        foreach (Match token in DialogueOrHeading.Matches(prompt))
+        foreach (Match token in PromptBoundary.Matches(prompt))
         {
-            if (token.Groups["speech"].Success)
+            if (token.Groups["review"].Success)
             {
                 if (inScore)
                     return result with { Notes = [.. result.Notes,
-                        "Review non_diegetic_music before generating. It contains dialogue, so the music instructions were left unchanged."] };
+                        "Review non_diegetic_music before generating. It may include dialogue or another section, so the draft was left unchanged."] };
                 continue;
             }
 

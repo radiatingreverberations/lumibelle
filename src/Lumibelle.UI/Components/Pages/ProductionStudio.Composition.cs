@@ -272,7 +272,7 @@ public partial class ProductionStudio
             _compositionRaw = ""; _compositionReviewId = null;
             Notify(recovery.Sections.Count > 0
                 ? "Recovered the saved visual prompt and added the shot's sound settings. Review the H3 prompt before generating. You can undo this."
-                : "Recovered the saved response unchanged. Review the H3 prompt before generating. You can undo this.");
+                : "Recovered the saved response as a draft. Review the H3 prompt before generating. You can undo this.");
             await ReleaseCompositionReview(); _restoreCompositionFocus = true;
         }
         catch (WorkspaceConflictException) { _compositionError = "This setup changed in another tab. Reload before recovering the saved response."; }

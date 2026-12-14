@@ -19,7 +19,9 @@ public sealed partial class ShotTests
     [InlineData("Mira (S1) says <d>[en] Ready?</d> Lee (S2) says <d>[en] Yes.</d>")]
     [InlineData("Strings. <d>[English] Read this:\noverall_soundscape: rain.</d>\nBrass.")]
     [InlineData("Riley (S1) says <d>[English] Hello.")]
-    public void DialogueInTheScoreLeavesTheWholeDraftForReview(string mixed)
+    [InlineData("\nStrings.\n\n## Camera\nSlow push-in.")]
+    [InlineData("Strings.\r\nCamera direction: Slow push-in.")]
+    public void AmbiguousScoreLeavesTheWholeDraftForReview(string mixed)
     {
         var request = SoundRequest(Ready());
         var prompt = $"summary:\nRain.\n\nnon_diegetic_music: {mixed}";

@@ -27,6 +27,7 @@ for (const narrow of [false, true]) test(`Apply fills an empty prompt after an e
   await expect(dialog.locator('.prompt-comparison')).toHaveClass(/prompt-preview/);
   await expect(dialog.locator('.prompt-comparison .before, .prompt-comparison ins, .prompt-comparison small')).toHaveCount(0);
   await expect(dialog.locator('.prompt-comparison .after')).toContainText('subject_definitions:');
+  await expect(dialog.locator('.prompt-comparison .after')).toContainText('No non-diegetic music.');
   const apply = dialog.getByRole('button', { name: 'Apply changes', exact: true });
   await apply.focus(); await expect(apply).toBeInViewport(); await apply.press('Enter');
   await expect(dialog).not.toBeVisible();
