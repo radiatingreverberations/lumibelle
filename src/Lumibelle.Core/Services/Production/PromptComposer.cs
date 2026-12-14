@@ -12,6 +12,10 @@ public sealed record PromptDraftRecovery(PromptCompositionResult Result, IReadOn
 
 public static partial class PromptComposer
 {
+    internal const string BackgroundScoreInstructions =
+        "Do not add background music. Write 'No non-diegetic music.' in non_diegetic_music. The supplied music cue is for editing only. " +
+        "Keep ambience, sound effects and music the characters can hear in overall_soundscape.";
+
     // Task data is read by the model, not by people: indentation only costs prompt tokens. Nulls stay, since some
     // carry meaning (a video without an Audio input).
     private static readonly JsonSerializerOptions Compact = new(AtomicJsonFile.Options) { WriteIndented = false };
@@ -89,7 +93,7 @@ public static partial class PromptComposer
         for (var i = 0; i < (motionStills?.Count ?? 0); i++) Attach(message, $"Motion still {i + 1} of {motionStills!.Count}:", motionStills[i]);
         var instructions = reader.ReadToEnd() + "\nBefore returning JSON, verify that all six headings are present exactly once and in order. " +
             "Do not stop after detailed_description: overall_soundscape and non_diegetic_music are required even when there is no dialogue, no Audio input, or no music. " +
-            "Use the supplied shot.Atmosphere and shot.Music as the sound directions. Always give non_diegetic_music explicit text; write 'No non-diegetic music.' when none is intended. " +
+            "Use shot.Atmosphere for the soundscape. " + BackgroundScoreInstructions + " " +
             "Silence is still an explicit sound direction, not a reason to omit a heading. State generatedDurationSeconds using digits followed by 'seconds'.";
         if (r.MotionStills is not null && r.FollowingAction is not null) instructions += "\nGenerate a lead-in that plays forward in time and arrives naturally at the supplied ending motion window. The final attachments are ordered context stills from the existing opening, earliest to latest. followingAction describes footage that already exists after your new action. Do not repeat its action or dialogue. Describe the requested earlier shot.Description, then arrive at the ending context with matching subject movement, camera motion, identity and sound. Only new shot.Dialogue is spoken. Do not reverse the video or soundtrack; there is no cut, fade or new composition at the join.";
         else if (r.MotionStills is not null) instructions += "\nThis is a continuous extension. The final attachments are ordered context stills, earliest to latest. Preserve subject motion, camera motion, identity and sound context into the next action. precedingAction describes completed action; do not repeat it or its dialogue. Only the new shot.Dialogue is spoken. There is no cut or new opening composition. Treat the short motion prefix as already happening, then describe the requested next action.";
