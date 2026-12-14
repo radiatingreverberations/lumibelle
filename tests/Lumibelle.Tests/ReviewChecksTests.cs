@@ -282,70 +282,6 @@ public sealed class ReviewChecksTests
     }
 
     [Fact]
-    public void APlanReadNamesTheTakeAUseTakeStepSelects()
-    {
-        var f = new Fixture();
-        var a = f.Shot("A"); f.Take(a, select: true); var other = f.Take(a);
-        var step = new ReviewPlanStep { Kind = ReviewStepKind.UseTake, ShotId = a.Id, TakeId = other.Id, State = ReviewStepState.Proposed, Reason = "The other take holds the look." };
-        var plan = new ReviewPlan { Title = "Swap", Steps = [step] };
-
-        var whole = System.Text.Json.JsonSerializer.SerializeToElement(ReviewQueries.Plan(f.Snapshot(), plan));
-        var single = System.Text.Json.JsonSerializer.SerializeToElement(ReviewQueries.Plan(f.Snapshot(), plan, step.Id));
-
-        Assert.Equal(other.Id, whole.GetProperty("steps")[0].GetProperty("takeToUse").GetGuid());
-        Assert.Equal(other.Id, single.GetProperty("takeToUse").GetGuid());
-    }
-
-    [Fact]
-    public void APlanReadNamesTheFrameAStepRemoves()
-    {
-        var f = new Fixture();
-        var a = f.Shot("A"); var b = f.Shot("B"); var take = f.Take(b);
-        f.Setup(a).Shot.ShotFrames = [new(Guid.NewGuid(), take.Id, 0, "Start"), new(Guid.NewGuid(), take.Id, 38, "End")];
-        var step = new ReviewPlanStep { Kind = ReviewStepKind.RemoveShotFrame, ShotId = a.Id, State = ReviewStepState.Proposed, Reason = "The end is not needed.",
-            Frame = new() { TakeId = take.Id, Position = ReviewFramePosition.Index, Index = 38 } };
-        var plan = new ReviewPlan { Title = "Drop", Steps = [step] };
-
-        foreach (var read in new[] { System.Text.Json.JsonSerializer.SerializeToElement(ReviewQueries.Plan(f.Snapshot(), plan)).GetProperty("steps")[0],
-            System.Text.Json.JsonSerializer.SerializeToElement(ReviewQueries.Plan(f.Snapshot(), plan, step.Id)) })
-        {
-            var frame = read.GetProperty("frame");
-            Assert.Equal((take.Id, 39), (frame.GetProperty("take").GetGuid(), frame.GetProperty("number").GetInt32()));
-        }
-    }
-
-    [Fact]
-    public void APlanReadListsAnEditsFurtherReferencesInOrder()
-    {
-        var f = new Fixture();
-        var references = new AssetImageReference[] { new(f.Room.Id, f.Room.Images[0].Id), new(f.Vera.Id, f.Vera.Images[0].Id) };
-        var step = new ReviewPlanStep { Kind = ReviewStepKind.EditImage, AssetId = f.Vera.Id, ImageId = f.Vera.Images[0].Id, After = "Make it night.", Takes = 1,
-            State = ReviewStepState.Proposed, Reason = "Night.", ReferenceImages = references };
-        var plan = new ReviewPlan { Title = "Night", Steps = [step] };
-
-        foreach (var read in new[] { System.Text.Json.JsonSerializer.SerializeToElement(ReviewQueries.Plan(f.Snapshot(), plan)).GetProperty("steps")[0],
-            System.Text.Json.JsonSerializer.SerializeToElement(ReviewQueries.Plan(f.Snapshot(), plan, step.Id)) })
-            Assert.Equal(references, read.GetProperty("references").EnumerateArray().Select(r => new AssetImageReference(r.GetProperty("asset").GetGuid(), r.GetProperty("image").GetGuid())));
-    }
-
-    [Fact]
-    public void APlanReadNamesTheReplacementPictureById()
-    {
-        var f = new Fixture();
-        var a = f.Shot("A");
-        // Two images of one asset with the same name: only the ids tell them apart.
-        var twin = new AssetImage { Id = Guid.NewGuid(), Name = f.Vera.Images[0].Name, FileName = "twin.png", ContentType = "image/png", Width = 64, Height = 64 };
-        f.Vera.Images.Add(twin);
-        var step = new ReviewPlanStep { Kind = ReviewStepKind.ReplacePicture, ShotId = a.Id, AssetId = f.Room.Id, ImageId = f.Room.Images[0].Id,
-            NewAssetId = f.Vera.Id, NewImageId = twin.Id, State = ReviewStepState.Proposed, Reason = "The other portrait." };
-        var plan = new ReviewPlan { Title = "Swap", Steps = [step] };
-
-        foreach (var read in new[] { System.Text.Json.JsonSerializer.SerializeToElement(ReviewQueries.Plan(f.Snapshot(), plan)).GetProperty("steps")[0],
-            System.Text.Json.JsonSerializer.SerializeToElement(ReviewQueries.Plan(f.Snapshot(), plan, step.Id)) })
-            Assert.Equal((f.Vera.Id, twin.Id), (read.GetProperty("newAsset").GetGuid(), read.GetProperty("newImage").GetGuid()));
-    }
-
-    [Fact]
     public void FollowsAPictureThroughAReelGeneratedWithItIntoTakesAndTheirFrames()
     {
         var f = new Fixture(); var image = f.Room.Images[0];
@@ -364,24 +300,6 @@ public sealed class ReviewChecksTests
         Assert.Equal([a.Id, b.Id], uses.Where(u => u.Kind == "Shot").Select(u => u.ShotId!.Value));
         Assert.Equal([aTake.Id, bTake.Id], uses.Where(u => u.Kind == "Selected take").Select(u => u.TakeId!.Value));
         Assert.Contains("Room walk", uses.Single(u => u.TakeId == aTake.Id).Detail);
-    }
-
-    [Fact]
-    public void APlanReadNamesTheVoiceRecordingById()
-    {
-        var f = new Fixture();
-        var a = f.Shot("A");
-        // Two recordings with the same name: only the ids tell them apart.
-        var twin = new VoiceReference { AssetId = f.Vera.Id, Name = f.Voice.Name };
-        f.Assets.Voices.Add(twin);
-        var set = new ReviewPlanStep { Kind = ReviewStepKind.SetVoice, ShotId = a.Id, CharacterAssetId = f.Vera.Id, VoiceId = twin.Id, State = ReviewStepState.Proposed, Reason = "The other take of the line." };
-        var none = set with { Id = Guid.NewGuid(), VoiceId = null, Reason = "No voice." };
-        var plan = new ReviewPlan { Title = "Voices", Steps = [set, none] };
-
-        foreach (var read in new[] { System.Text.Json.JsonSerializer.SerializeToElement(ReviewQueries.Plan(f.Snapshot(), plan)).GetProperty("steps")[0],
-            System.Text.Json.JsonSerializer.SerializeToElement(ReviewQueries.Plan(f.Snapshot(), plan, set.Id)) })
-            Assert.Equal((f.Vera.Id, twin.Id.ToString()), (read.GetProperty("character").GetGuid(), read.GetProperty("voice").GetString()));
-        Assert.Equal("none", System.Text.Json.JsonSerializer.SerializeToElement(ReviewQueries.Plan(f.Snapshot(), plan, none.Id)).GetProperty("voice").GetString());
     }
 
     [Fact]
@@ -512,7 +430,7 @@ public sealed class ReviewChecksTests
         var findings = ReviewMedia.LevelFindings(f.Snapshot(), [Level(0, -22), Level(1, -24), Level(2, -40), Level(3, null, false), Level(4, -23, true, (0.2, 4.8))]);
 
         Assert.Equal(3, findings.Count);
-        Assert.Contains(findings, x => x.ShotId == shots[2].Id && x.Message.Contains("16.5 dB quieter than the film's median of -23.5 dB"));
+        Assert.Contains(findings, x => x.ShotId == shots[2].Id && x.Message.Contains("16.5 dB quieter than the median of these 4 measured takes (-23.5 dB)"));
         Assert.Contains(findings, x => x.ShotId == shots[3].Id && x.Message == "The selected take has no soundtrack.");
         Assert.Contains(findings, x => x.ShotId == shots[4].Id && x.Message.Contains("4.6 of the take's 5 seconds are silent"));
     }

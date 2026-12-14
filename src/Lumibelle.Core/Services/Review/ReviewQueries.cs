@@ -60,22 +60,24 @@ public sealed class ReviewQueries(IProjectStore projects, ProjectReview review, 
         string Number(Guid id) => "#" + snapshot.Row(id)?.Number;
         return new
         {
-            number = row.Number, id = row.Id, title = shot.Title, scene = shot.SceneTitle, seconds = shot.Duration, description = shot.Description,
+            number = row.Number, id = row.Id, shotsRevision = snapshot.Shots.Revision, assetsRevision = snapshot.Assets.Revision, title = shot.Title, scene = shot.SceneTitle, seconds = shot.Duration, description = shot.Description,
             atmosphere = shot.Atmosphere, music = shot.Music,
             dialogue = shot.Dialogue.Select(d => new { speaker = d.Speaker, language = d.Language, text = d.Text }).ToArray(),
             characters = ShotReferences.Characters(shot).Select(c => c.Name).ToArray(),
             prompt = row.Prompt, promptStatus = ProjectReview.PromptCheck(snapshot, row).Detail, setup = row.Setup is null ? null : new { id = row.Setup.Id, version = row.Setup.Version, name = row.Setup.Name, takeCount = row.Setup.TakeCount },
-            pictures = resolved.Pictures.Select(p => new
-            {
-                label = $"<Picture {p.Number}>", name = p.Image?.Name ?? p.Continuity?.Name ?? p.Reel?.Name,
-                kind = p.Image is not null ? "asset image" : p.Continuity is not null ? "shot frame" : "reel keyframe",
-                asset = p.Image is { } image ? snapshot.Assets.Assets.FirstOrDefault(a => a.Id == image.AssetId)?.Name : null,
-                assetId = p.Image?.AssetId, imageId = p.Image?.MediaId, role = p.Image?.Role,
-                // Frames are counted from 1 here, as propose_step and get_frames count them.
-                fromTake = p.Continuity?.TakeId, frame = p.Continuity?.Frame + 1,
-                fromShot = p.Continuity is { } frame && snapshot.OwnerOf(frame.TakeId) is { } owner ? "#" + owner.Number : null
-            }).ToArray(),
-            reels = resolved.Videos.Select(v => new { label = $"<Video {v.Number}>", name = v.Reel.Name, seconds = v.Reel.Media.Duration, soundtrack = v.Reel.UseSoundtrack }).ToArray(),
+            pictures = (from p in resolved.Pictures
+                let owner = p.Image is { } image ? snapshot.Assets.Assets.FirstOrDefault(a => a.Id == image.AssetId) : null
+                select new
+                {
+                    label = $"<Picture {p.Number}>", name = p.Image?.Name ?? p.Continuity?.Name ?? p.Reel?.Name,
+                    kind = p.Image is not null ? "asset image" : p.Continuity is not null ? "shot frame" : "reel keyframe",
+                    asset = owner?.Name, imageName = owner?.Images.FirstOrDefault(i => i.Id == p.Image?.MediaId)?.Name,
+                    assetId = p.Image?.AssetId, imageId = p.Image?.MediaId, role = p.Image?.Role,
+                    // MCP frame numbers start at one.
+                    fromTake = p.Continuity?.TakeId, frame = p.Continuity?.Frame + 1,
+                    fromShot = p.Continuity is { } frame && snapshot.OwnerOf(frame.TakeId) is { } source ? "#" + source.Number : null
+                }).ToArray(),
+            reels = resolved.Videos.Select(v => new { label = $"<Video {v.Number}>", bindingId = v.Reel.Id, mediaId = v.Reel.Media.Id, name = v.Reel.Name, seconds = v.Reel.Media.Duration, soundtrack = v.Reel.UseSoundtrack }).ToArray(),
             audio = resolved.Audio.Select(a => new { label = $"<Audio {a.Number}>", speaker = a.Speaker, source = a.SourceName ?? snapshot.Assets.Voices.FirstOrDefault(v => v.Id == a.Voice?.VoiceId)?.Name }).ToArray(),
             characterVoices = (shot.CharacterVoices ?? []).Select(c => new { character = c.CharacterName, voice = CharacterVoices.Label(c), speaker = c.Speaker }).ToArray(),
             startFrame = shot.StartFrame is { } start ? new { take = start.TakeId, frame = start.Frame + 1, fromShot = snapshot.OwnerOf(start.TakeId) is { } source ? "#" + source.Number : null } : null,
@@ -197,57 +199,6 @@ public sealed class ReviewQueries(IProjectStore projects, ProjectReview review, 
         return output.ToArray();
     }
 
-    public static object Plans(IReadOnlyList<ReviewPlan> plans) => plans.Select(p => new
-    {
-        id = p.Id, title = p.Title, state = p.State.ToString(), revision = p.Revision, proposedBy = p.ProposedBy, created = p.CreatedUtc,
-        findings = p.Findings.Count, steps = p.Steps.Count, waitingForPicks = p.Steps.Count(s => s.State == ReviewStepState.Pick)
-    }).ToArray();
-
-    /// <summary>A plan as a proposer or the director reads it. Prompt texts are left out unless one step is asked for.</summary>
-    public static object Plan(ProjectReviewSnapshot snapshot, ReviewPlan plan, Guid? stepId = null, string? page = null)
-    {
-        var totals = ReviewPlans.Totals(plan, snapshot);
-        object Step(ReviewPlanStep s, bool full) => new
-        {
-            id = s.Id, does = ReviewPlans.Describe(snapshot, s), kind = s.Kind.ToString(), shot = s.ShotId is { } shot && snapshot.Row(shot) is { } row ? "#" + row.Number : null,
-            state = s.State.ToString(), reason = s.Reason, message = s.Message, findings = s.FindingIds.Count == 0 ? null : s.FindingIds,
-            promptBefore = full ? s.Before : null, promptAfter = full ? s.After : null,
-            // UseTake: the existing take the step selects, so a plan can be read in full before it is approved.
-            takeToUse = s.Kind == ReviewStepKind.UseTake ? s.TakeId : null,
-            // AddShotFrame and RemoveShotFrame: which frame, counted from 1 as get_shot and propose_step count it.
-            frame = s.Frame is { } f ? new
-            {
-                take = f.TakeId, fromShot = f.FromShotId is { } from && snapshot.Row(from) is { } source ? "#" + source.Number : null,
-                position = f.Position == ReviewFramePosition.Index ? null : f.Position.ToString().ToLowerInvariant(),
-                number = f.Position == ReviewFramePosition.Index ? f.Index + 1 : (int?)null, name = string.IsNullOrEmpty(f.Name) ? null : f.Name
-            } : null,
-            job = s.JobId, takesToPickFrom = s.State == ReviewStepState.Pick && s.Kind != ReviewStepKind.EditImage ? s.ProducedTakeIds : null, pickedTake = s.State == ReviewStepState.Done && s.Kind == ReviewStepKind.GenerateTakes ? s.TakeId : null,
-            asset = s.AssetId, image = s.ImageId, fromStep = s.FromStepId,
-            // SetVoice: the character and the recording by id, since two recordings can share a name; "none" turns the voice off.
-            character = s.CharacterAssetId, voice = s.Kind != ReviewStepKind.SetVoice ? null : s.VoiceId is { } recording ? recording.ToString() : "none",
-            // ReplacePicture: the picture selected instead, by id, since two images of an asset can share a name.
-            newAsset = s.NewAssetId, newImage = s.NewImageId,
-            // EditImage: the further reference images, in the order the model receives them after the source.
-            references = s.ReferenceImages.Count == 0 ? null : s.ReferenceImages.Select(r => new { asset = r.AssetId, image = r.ImageId }).ToArray(),
-            imagesToPickFrom = s.State == ReviewStepState.Pick && s.Kind == ReviewStepKind.EditImage ? s.ProducedImageIds : null, pickedImage = s.State == ReviewStepState.Done && s.Kind == ReviewStepKind.EditImage ? s.NewImageId : null,
-            recommendedTake = s.RecommendedTakeId, recommendation = s.Recommendation
-        };
-        if (stepId is { } id) return Step(plan.Step(id) ?? throw new WorkspaceStoreException("That step is not in this plan."), true);
-        return new
-        {
-            id = plan.Id, title = plan.Title, state = plan.State.ToString(), revision = plan.Revision, page,
-            // What an approval of this revision agrees to. approve_plan must repeat these exactly.
-            totals = new { takes = totals.Takes, footageSeconds = totals.FootageSeconds, changes = totals.Changes, images = totals.Images,
-                // The defaults that steps naming none will use. Present only when such a step is still to be approved.
-                renderSetup = totals.RenderSetupId, renderSetupName = totals.RenderSetupId is null ? null : snapshot.RenderSetup?.Name, imageModel = totals.ImageModel?.ToString() },
-            approvedFrom = plan.ApprovedFrom, approved = plan.ApprovedUtc,
-            findings = plan.Findings.Select(f => new { id = f.Id, shot = f.ShotId is { } shot && snapshot.Row(shot) is { } row ? "#" + row.Number : null, message = f.Message, evidence = f.Evidence }).ToArray(),
-            steps = plan.Steps.Select(s => Step(s, false)).ToArray(),
-            log = plan.Log.TakeLast(20).Select(l => new { at = l.At, who = l.Who, what = l.What }).ToArray()
-        };
-    }
-
-    /// <summary>The global setups and H3 presets a render can use, with what each is. Facts only: it ranks nothing.</summary>
     public async Task<object> VideoOptionsAsync(CancellationToken ct = default)
     {
         var library = await setups.LoadAsync(ct); var configured = await settings.LoadAsync(ct);
@@ -266,7 +217,11 @@ public sealed class ReviewQueries(IProjectStore projects, ProjectReview review, 
             {
                 key, label = H3Presets.Label(key), about = H3Presets.About(key),
                 ready = known is null ? (bool?)null : known.TryGetValue(key, out var setup) && setup.Issue is null,
-                issue = known?.GetValueOrDefault(key)?.Issue
+                issue = known?.GetValueOrDefault(key)?.Issue,
+                configuredPresetFile = H3AcceleratedCheckpoints.Full(key)
+                    ? H3AcceleratedCheckpoints.Model(configured.H3, key)
+                    : H3Presets.Checkpoint(key, configured.H3),
+                installedPresetFiles = known?.GetValueOrDefault(key)?.Files
             }).ToArray(),
             resolutions = Enum.GetNames<VideoResolution>()
         };

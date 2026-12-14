@@ -45,10 +45,10 @@ public static class LumibelleServices
         services.AddSingleton<Services.Review.ReviewMedia>();
         services.AddSingleton<Services.Review.ReviewQueries>();
         services.AddSingleton<Services.Review.ReviewPlanStore>();
-        services.AddSingleton<Services.Review.ReviewPlans>();
+        services.AddSingleton<Services.Review.ReviewActions>();
         services.AddSingleton<Services.Review.IReviewRenderQueue, Services.Review.ReviewRenderQueue>();
-        services.AddSingleton<Services.Review.ReviewPlanRunner>();
-        services.AddHostedService<Services.Review.ReviewPlanWorker>();
+        services.AddSingleton<Services.Review.LegacyReviewRecovery>();
+        services.AddHostedService<Services.Review.LegacyReviewRecoveryWorker>();
         services.AddSingleton<Services.Review.IAgentAccessStore>(s => new Services.Review.FileAgentAccessStore(paths, s.GetRequiredService<ISecretProtector>()));
         services.AddSingleton<IAssetExtractor, AssetExtractor>();
         services.AddSingleton<ComfyReferenceImageGenerator>();

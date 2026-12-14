@@ -17,6 +17,33 @@ public sealed class ReviewMedia(IShotStore shots, ProjectFiles files, IProductio
 {
     public const int MaximumTiles = 24, DefaultTile = 480;
 
+    /// <summary>Samples the saved cut in clip order, including only frames inside each clip's trim.</summary>
+    public Task<ReviewSheet> CutSheetAsync(ProjectReviewSnapshot snapshot, int firstClip, int lastClip, int frames = 4, CancellationToken ct = default)
+    {
+        if (firstClip < 1 || lastClip < firstClip || lastClip > snapshot.Cut.Clips.Count)
+            throw new WorkspaceStoreException($"Choose clips within 1 to {snapshot.Cut.Clips.Count}.");
+        if (frames is < 2 or > 6 || (lastClip - firstClip + 1) * frames > MaximumTiles)
+            throw new WorkspaceStoreException("Choose 2 to 6 frames per clip and at most 24 tiles per sheet.");
+        var tiles = new List<(ShotTake Take, int Frame, string Label)>();
+        double start = snapshot.Cut.Clips.Take(firstClip - 1).Sum(c => c.Duration);
+        for (var i = firstClip - 1; i < lastClip; i++)
+        {
+            var clip = snapshot.Cut.Clips[i];
+            var take = snapshot.Shots.Takes.FirstOrDefault(t => t.Id == clip.TakeId)
+                ?? throw new WorkspaceStoreException($"Clip {i + 1}'s take is unavailable. Restore it before reviewing the cut.");
+            if (clip.StartFrame < 0 || clip.EndFrameExclusive > take.FrameCount || clip.EndFrameExclusive <= clip.StartFrame)
+                throw new WorkspaceStoreException($"Clip {i + 1}'s trim is outside its take.");
+            for (var sample = 0; sample < frames; sample++)
+            {
+                var frame = clip.StartFrame + (int)Math.Round(sample * (clip.EndFrameExclusive - clip.StartFrame - 1d) / (frames - 1));
+                var time = start + (frame - clip.StartFrame) / clip.Fps;
+                tiles.Add((take, frame, $"Clip {i + 1}, shot #{snapshot.Row(clip.ShotId)?.Number}, cut {CutTimes.Format(time)}, take frame {frame + 1}"));
+            }
+            start += clip.Duration;
+        }
+        return SheetAsync(snapshot.ProjectId, tiles, frames, DefaultTile, ct);
+    }
+
     /// <summary>Frames spread evenly over one take, first and last included.</summary>
     public Task<ReviewSheet> TakeSheetAsync(ProjectReviewSnapshot snapshot, Guid takeId, int frames = 6, int tile = DefaultTile, CancellationToken ct = default)
     {
@@ -111,7 +138,7 @@ public sealed class ReviewMedia(IShotStore shots, ProjectFiles files, IProductio
 
     public const string Levels = "audio-levels";
     public const double QuietDb = 10;
-    /// <summary>Takes that stand out from the rest of the film by ear: no sound, much quieter than the median, or mostly silent.</summary>
+    /// <summary>Takes with no sound, much quieter than the measured set's median, or mostly silent. Levels do not establish intelligibility.</summary>
     public static IReadOnlyList<ReviewFinding> LevelFindings(ProjectReviewSnapshot snapshot, IReadOnlyList<TakeAudioLevel> levels)
     {
         var findings = new List<ReviewFinding>();
@@ -126,7 +153,7 @@ public sealed class ReviewMedia(IShotStore shots, ProjectFiles files, IProductio
             if (!level.HasAudio) { Add("The selected take has no soundtrack."); continue; }
             if (level.MeanDb is null or <= AudioLevels.DigitalSilenceDb) { Add("The selected take's soundtrack is silent."); continue; }
             if (median is { } middle && means.Length >= 3 && level.MeanDb < middle - QuietDb)
-                Add($"The selected take averages {Db(level.MeanDb.Value)}, {Db(middle - level.MeanDb.Value)} quieter than the film's median of {Db(middle)}.");
+                Add($"The selected take averages {Db(level.MeanDb.Value)}, {Db(middle - level.MeanDb.Value)} quieter than the median of these {means.Length} measured takes ({Db(middle)}).");
             if (row?.Coverage.Dialogue.Count > 0 && level.Seconds > 0 && level.SilentSeconds / level.Seconds >= .8)
                 Add($"The shot has dialogue, but {level.SilentSeconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} of the take's {level.Seconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} seconds are silent.");
         }

@@ -1,159 +1,71 @@
 import { test, expect } from './fixtures.js';
+import { randomUUID } from 'node:crypto';
 
 async function setup(request) {
   const { id } = await (await request.get('/fixtures/new')).json();
-  const plan = await request.post(`/fixtures/${id}/review-plan`);
-  expect(plan.ok(), await plan.text()).toBeTruthy();
-  return { id, plan: (await plan.json()).plan };
+  const response = await request.post(`/fixtures/${id}/review-checks`);
+  expect(response.ok(), await response.text()).toBeTruthy();
+  return { id, ...(await response.json()) };
 }
-const state = async (request, id) => (await request.get(`/fixtures/${id}/review-state`)).json();
 
-const nav = page => page.getByRole('region', { name: 'Checks and plans' });
-const center = page => page.getByRole('region', { name: 'Plan steps' });
-const tools = page => page.getByRole('region', { name: 'Plan', exact: true });
-
-test('review uses the workspace panes, lists findings, and a plan runs only after it is approved', async ({ page, request }) => {
-  const { id, plan } = await setup(request);
-  await page.goto(`/projects/${id}/review?planId=${plan}`);
+test('Review opens deterministic findings even from a legacy plan link and links each shot', async ({ page, request }) => {
+  const { id, shot } = await setup(request);
+  await page.goto(`/projects/${id}/review?planId=00000000-0000-0000-0000-000000000001`);
   await expect(page.getByRole('heading', { name: 'Review', level: 1 })).toBeFocused();
-  await expect(page.getByRole('navigation', { name: 'Project navigation' }).getByRole('link', { name: 'Review', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(page.locator('.studio-workspace')).toHaveAttribute('data-studio', 'Review');
-
-  // The link opened the plan. The list holds it and the checks.
-  await expect(nav(page).getByRole('button', { name: /Notes on rough cut 2/ })).toHaveAttribute('aria-current', 'true');
-  await expect(center(page).getByRole('heading', { name: /Notes on rough cut 2/ })).toBeVisible();
-  await expect(tools(page)).toContainText('Waiting for your approval');
-  await expect(tools(page)).toContainText('Proposed by claude-code');
-  await expect(tools(page)).toContainText('Approving this plan makes 3 changes to the project and renders 0 takes.');
-  await expect(center(page).getByText('She holds nothing, but the next shot shows a letter.')).toBeVisible();
-  const steps = center(page).locator('.review-steps > li');
-  await expect(steps).toHaveCount(3);
-  await expect(steps.nth(0)).toContainText('Change the prompt of #1 and mark it reviewed');
-  await steps.nth(0).getByText('Compare prompts').click();
-  await expect(steps.nth(0)).toContainText('holding a letter');
-
-  // Nothing has changed yet.
-  const before = await state(request, id);
-  expect(before.prompts[0]).toBe('The camera holds as she looks up.');
-  expect(before.selected[1]).toBeNull();
-
-  // Reject one step; the totals follow and the step can be kept again.
-  await steps.nth(1).getByRole('button', { name: 'Reject step' }).click();
-  await expect(steps.nth(1)).toContainText('Rejected');
-  await expect(tools(page)).toContainText('makes 2 changes to the project');
-  await expect(steps.nth(1).getByRole('button', { name: 'Keep step' })).toBeVisible();
-
-  await tools(page).getByRole('button', { name: 'Approve plan' }).click();
-  await expect(tools(page)).toContainText('Finished');
-  await expect(steps.nth(0)).toContainText('Done');
-  await expect(steps.nth(2)).toContainText('Done');
-  await expect(tools(page)).toContainText('Approved here');
-  await expect(tools(page).getByRole('button', { name: 'Approve plan' })).toHaveCount(0);
-
-  const after = await state(request, id);
-  expect(after.prompts[0]).toBe('The camera holds as she looks up, holding a letter.');
-  expect(after.selected[1]).toBeNull();
-  expect(after.plans[0].steps).toEqual(['Done', 'Rejected', 'Done']);
-  const cut = await (await request.get(`/fixtures/${id}/cut`)).json();
-  expect(cut.clips.length).toBe(1);
-
-  // The checks are one click away: the third shot has no takes. Groups with nothing certain in them start closed.
-  await nav(page).getByRole('button', { name: /Continuity checks/ }).click();
-  const checks = page.getByRole('region', { name: 'Continuity checks' });
-  await expect(checks.getByRole('status')).toContainText('worth a look');
-  await expect(page.getByRole('region', { name: 'About the checks' }).getByRole('button', { name: 'Measure sound' })).toBeVisible();
-  await checks.getByText('Shots without a selected take').click();
-  await expect(checks.getByText('No takes yet.')).toBeVisible();
-  await expect(checks.getByRole('link', { name: /#3 Not generated/ }).first()).toHaveAttribute('href', /\/shots\?shotId=/);
-
-  // A finished plan can be deleted from its menu, after a confirmation.
-  await nav(page).getByRole('button', { name: /Notes on rough cut 2/ }).click();
-  await tools(page).getByRole('button', { name: 'Plan actions' }).click();
-  await page.getByRole('menuitem', { name: 'Delete plan…' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Delete plan', exact: true }).click();
-  await expect(nav(page).getByText(/The plans it proposes appear here/)).toBeVisible();
-  await expect(checks).toBeVisible();
-});
-
-test('the panes become drawers on a phone and choosing a plan reveals it', async ({ page, request }) => {
-  const { id } = await setup(request);
-  await page.setViewportSize({ width: 390, height: 844 });
+  const checks = page.getByRole('region', { name: 'Continuity checks', exact: true });
+  await expect(checks).toContainText('Shots without a selected take');
+  await expect(page.getByRole('button', { name: 'Approve plan' })).toHaveCount(0);
+  await expect(page.locator('.review-attention-badge')).toHaveCount(0);
+  const link = checks.getByRole('link').first();
+  await expect(link).toHaveAttribute('href', /shots\?shotId=/);
+  await link.click();
+  await expect(page).toHaveURL(/shots\?shotId=/);
   await page.goto(`/projects/${id}/review`);
-  await expect(page.locator('.studio-workspace')).toHaveAttribute('data-ready', 'true');
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-  // A submitted plan opens first, since it is waiting for the director.
-  await expect(center(page).getByRole('heading', { name: /Notes on rough cut 2/ })).toBeInViewport();
-  await page.locator('[data-toggle-pane=right]').click();
-  await expect(tools(page).getByRole('button', { name: 'Approve plan' })).toBeInViewport();
+  await page.getByRole('button', { name: 'Run checks again' }).click();
+  await expect(page.getByRole('region', { name: 'Continuity checks', exact: true })).toContainText('Shots without a selected take');
 });
 
-test('a running plan shows where it is, renders through the queue and waits for a pick', async ({ page, request }) => {
+test('a direct MCP render appears in AI activity while Review stays available', async ({ page, request }) => {
   const { id } = await setup(request);
-  const render = await request.post(`/fixtures/${id}/review-render-plan`);
-  expect(render.ok(), await render.text()).toBeTruthy();
-  const { plan } = await render.json();
-  await page.goto(`/projects/${id}/review?planId=${plan}`);
-  await expect(center(page).getByRole('heading', { name: /Render the last shot/ })).toBeVisible();
-  await expect(tools(page)).toContainText('renders 2 takes');
-  const steps = center(page).locator('.review-steps > li');
-  await expect(steps.nth(1)).toContainText('Render 2 takes of #3');
-
-  await tools(page).getByRole('button', { name: 'Approve plan' }).click();
-  // The progress line follows the plan without a reload, through to the pick.
-  const progress = center(page).locator('.review-plan-progress');
-  await expect(progress).toContainText('of 2 steps done');
-  await expect(steps.nth(1)).toContainText('Pick a take', { timeout: 30000 });
-  await expect(progress).toContainText('1 of 2 steps done · 1 choice waiting for you');
-  expect((await state(request, id)).selected[2]).toBeNull();
-
-  await steps.nth(1).getByRole('button', { name: 'Use this take' }).first().click();
-  await expect(tools(page)).toContainText('Finished');
-  await expect(progress).toHaveCount(0);
-  expect((await state(request, id)).selected[2]).not.toBeNull();
+  await page.goto('/settings/ai?tab=connections&provider=agents');
+  await expect(page.locator('h1')).toBeFocused();
+  const panel = page.getByRole('tabpanel', { name: 'Agent access' });
+  await panel.getByLabel('Allow agent access from this computer').check();
+  await panel.getByLabel('Allow editing this library through MCP').check();
+  await panel.getByRole('button', { name: 'Show token' }).click();
+  await expect(panel.getByLabel('Access token')).toHaveValue(/^[A-Za-z0-9_-]{40,}$/);
+  const token = await panel.getByLabel('Access token').inputValue();
+  const invoke = async (name, args = {}) => {
+    const response = await request.post('/mcp', {
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json, text/event-stream' },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }
+    });
+    const body = await response.text();
+    const rpc = JSON.parse(body.startsWith('event:') ? body.split('\n').find(line => line.startsWith('data:')).slice(5) : body);
+    expect(rpc.result?.isError, body).not.toBeTruthy();
+    return JSON.parse(rpc.result.content.find(item => item.type === 'text').text);
+  };
+  await expect.poll(async () => (await request.post('/mcp', {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json, text/event-stream' },
+    data: { jsonrpc: '2.0', id: 2, method: 'tools/list' }
+  })).text()).toContain('generate_takes');
+  await invoke('pause_queue', { provider: 'ComfyUI' });
+  const shot = await invoke('get_shot', { project: id, shot: '#3' });
+  const rendered = await invoke('generate_takes', { project: id, shot: '#3', request_id: randomUUID(), expected_version: shot.setup.version });
+  expect(rendered.state).toBe('Waiting');
+  await page.goto(`/projects/${id}/review`);
+  await expect(page.getByRole('region', { name: 'Continuity checks', exact: true })).toBeVisible();
+  await page.locator('.ai-activity-trigger').click();
+  const activity = page.getByRole('dialog', { name: 'AI activity', exact: true });
+  await expect(activity).toContainText('Not generated');
+  await invoke('resume_queue', { provider: 'ComfyUI' });
+  await expect.poll(async () => (await invoke('get_request', { project: id, request: rendered.id })).state).toBe('Running');
+  await expect(activity).toContainText('Not generated');
+  await activity.getByRole('button', { name: 'Close AI activity' }).click();
+  await expect(page.getByRole('region', { name: 'Continuity checks', exact: true })).toBeVisible();
 });
 
-test('an image edit waits for a pick, then replaces the shot picture', async ({ page, request }) => {
-  const { id } = await setup(request);
-  await request.post(`/fixtures/${id}/images`);
-  const made = await request.post(`/fixtures/${id}/review-image-plan`);
-  expect(made.ok(), await made.text()).toBeTruthy();
-  const { plan, source, shot } = await made.json();
-  await page.goto(`/projects/${id}/review?planId=${plan}`);
-  await expect(center(page).getByRole('heading', { name: /Night plate/ })).toBeVisible();
-  await expect(tools(page)).toContainText('and edits 2 image candidates');
-  const steps = center(page).locator('.review-steps > li');
-  await expect(steps.nth(0)).toContainText('into 2 candidates');
-  await expect(steps.nth(0)).toContainText('moonlight through the window');
-  await expect(steps.nth(1)).toContainText('the image picked from its edit step');
-
-  await tools(page).getByRole('button', { name: 'Approve plan' }).click();
-  await expect(steps.nth(0)).toContainText('Pick an image', { timeout: 30000 });
-  const picks = steps.nth(0).getByRole('group', { name: 'Images to pick from' });
-  await expect(picks.getByRole('button', { name: 'Use this image' })).toHaveCount(2);
-  await expect(steps.nth(0).getByRole('button', { name: 'None of these' })).toBeVisible();
-  expect((await (await request.get(`/fixtures/${id}/review-picture/${shot}`)).json()).image).toBe(source);
-
-  await picks.getByRole('button', { name: 'Use this image' }).first().click();
-  await expect(tools(page)).toContainText('Finished');
-  await expect(steps.nth(1)).toContainText('Done');
-  expect((await (await request.get(`/fixtures/${id}/review-picture/${shot}`)).json()).image).not.toBe(source);
-});
-
-test('stopping a plan with a render waiting cancels it and closes every step', async ({ page, request }) => {
-  const { id } = await setup(request);
-  const { plan } = await (await request.post(`/fixtures/${id}/review-render-plan`)).json();
-  await page.goto(`/projects/${id}/review?planId=${plan}`);
-  await tools(page).getByRole('button', { name: 'Approve plan' }).click();
-  await expect(center(page).locator('.review-plan-progress')).toBeVisible();
-  await tools(page).getByRole('button', { name: 'Stop plan' }).click();
-  await expect(tools(page)).toContainText('Stopped');
-  const steps = (await state(request, id)).plans.find(p => p.id === plan).steps;
-  expect(steps[0]).toBe('Done');
-  expect(steps[1]).toBe('Skipped');
-  await expect(center(page).getByRole('button', { name: 'Use this take' })).toHaveCount(0);
-});
-
-test('agent access is off until turned on, and the endpoint needs the token', async ({ page, request, baseURL }) => {
+test('agent access is off until turned on, and the endpoint needs the token', async ({ page, request, baseURL }, testInfo) => {
   const call = token => request.post('/mcp', {
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     data: { jsonrpc: '2.0', id: 1, method: 'tools/list' }
@@ -187,16 +99,39 @@ test('agent access is off until turned on, and the endpoint needs the token', as
   expect(listed.status()).toBe(200);
   const body = await listed.text();
   expect(body).toContain('run_checks');
-  expect(body).toContain('propose_step');
-  expect(body).not.toContain('approve_plan');
+  expect(body).not.toContain('edit_shot');
+  expect(body).not.toContain('edit_shot');
+
+  const { id } = await setup(request);
+  const invoke = (name, args = {}) => request.post('/mcp', {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json, text/event-stream' },
+    data: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }
+  });
+  await invoke('list_projects');
+  const mcp = page.getByRole('button', { name: /MCP activity/ });
+  const mcpDot = mcp.locator('.mcp-activity-dot');
+  await expect(mcpDot).toHaveClass(/recent/);
+  await expect(mcp).toHaveAccessibleName(/within the last 30 seconds/);
+  await expect(mcpDot).toHaveCSS('background-color', 'rgb(47, 104, 71)');
+  await mcp.click();
+  const commands = page.getByRole('region', { name: 'MCP commands' });
+  await expect(commands).toContainText('list_projects');
+  await expect(commands).toContainText('Completed');
+  await invoke('get_shot', { project: 'Unknown project', shot: '#1' });
+  await expect(commands.locator('li').filter({ hasText: 'get_shot' })).toContainText('Failed');
+  await expect(commands).not.toContainText(token);
+  await page.screenshot({ path: testInfo.outputPath('mcp-activity.png') });
+  await page.keyboard.press('Escape');
+  await expect(commands).toHaveCount(0);
+  await expect(mcp).toBeFocused();
 
   // Approval from the agent's conversation is a separate switch, off by default.
-  const approval = panel.getByLabel('Allow approving plans in the agent’s conversation');
+  const approval = panel.getByLabel('Allow editing this library through MCP');
   await expect(approval).not.toBeChecked();
   await approval.check();
   await expect(approval).toBeChecked();
   // The checkbox ticks at once; the save lands a moment later.
-  await expect.poll(async () => (await call(token)).text()).toContain('approve_plan');
+  await expect.poll(async () => (await call(token)).text()).toContain('edit_shot');
 
   // Replacing the token refuses the old one.
   await panel.getByRole('button', { name: 'Replace token…' }).click();

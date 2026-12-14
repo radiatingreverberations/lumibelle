@@ -1,0 +1,8 @@
+.mcp-command-scroll { max-height: min(60vh, 36rem); overflow-y: auto; overscroll-behavior: contain; }
+.mcp-command-list { padding: 0; margin: 0; list-style: none; }
+.mcp-command { padding: 12px 2px; border-bottom: 1px solid var(--lumi-border); }
+.mcp-command > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.mcp-command code { color: var(--lumi-text); overflow-wrap: anywhere; }
+.mcp-command span, .mcp-command small { font-size: var(--lumi-font-size-small); color: var(--lumi-text-muted); }
+.mcp-command.running span { color: var(--lumi-accent); font-weight: 600; }
+.mcp-command.failed span { color: var(--lumi-danger); }
