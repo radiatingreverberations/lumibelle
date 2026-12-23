@@ -157,17 +157,20 @@ export function attach(root, dotnet, project) {
         else if (delta > 0 && p.frame === c.endFrameExclusive - 1 && i + 1 < clips.length) seek(before(i + 1));
         else seek(timeOf(clips, { ...p, frame: p.frame + delta }));
     }
-    const wait = (v, names, condition, signal) => new Promise((resolve, reject) => {
-        let timer;
-        const cleanup = () => { clearTimeout(timer); names.forEach(n => v.removeEventListener(n, check)); v.removeEventListener('error', failed); signal.removeEventListener('abort', aborted); };
+    const wait = (v, names, condition, signal, pollMs = 0) => new Promise((resolve, reject) => {
+        let timer, poll;
+        const cleanup = () => { clearTimeout(timer); clearInterval(poll); names.forEach(n => v.removeEventListener(n, check)); v.removeEventListener('error', failed); signal.removeEventListener('abort', aborted); };
         const check = () => { if (condition()) { cleanup(); resolve(); } };
         const failed = () => { cleanup(); reject(new Error('The take could not be loaded. Retry playback, or restore missing media.')); };
         const aborted = () => { cleanup(); reject(new DOMException('Cancelled', 'AbortError')); };
         names.forEach(n => v.addEventListener(n, check)); v.addEventListener('error', failed); signal.addEventListener('abort', aborted);
+        if (pollMs) poll = setInterval(check, pollMs);
         timer = setTimeout(failed, 30000); if (signal.aborted) aborted(); else if (v.error) failed(); else check();
     });
     const decoded = v => !v.error && !v.seeking && v.readyState >= 2;
     const waitForFrame = (v, signal) => wait(v, ['seeked', 'loadeddata', 'canplay'], () => decoded(v), signal);
+    const playable = v => decoded(v) && v.readyState >= 3;
+    const waitForPlayback = (v, signal) => wait(v, ['seeked', 'canplay', 'loadeddata'], () => playable(v), signal);
     async function cue(v, take, at, signal) {
         v.pause(); v.muted = true;
         v.src = `/media/projects/${project}/takes/${take}`; v.load();
@@ -282,8 +285,8 @@ export function attach(root, dotnet, project) {
         transitioning = true; buffering.hidden = false;
         active.pause(); showing?.video.pause();
         if (!showing) active.hidden = true;
-        // Catch the picture up to the paused clock. Never replay elapsed audio.
-        const stopped = next === showing ? active.currentTime : frame / clip.fps;
+        const late = next === staged && frame > next.start && !lastFrame;
+        const stopped = next === showing || late ? active.currentTime : frame / clip.fps;
         const at = stopped + (next.insert.startFrame - next.insert.destination) / clip.fps;
         time = before(index) + stopped - clip.startFrame / clip.fps;
         showPosition(true);
@@ -291,9 +294,22 @@ export function attach(root, dotnet, project) {
             await next.ready;
             if (signal.aborted) return;
             const v = next.video;
-            if (Math.abs(v.currentTime - at) > .5 / clip.fps) v.currentTime = at;
-            // HAVE_CURRENT_DATA alone is insufficient to resume a stalled stream.
-            await wait(v, ['seeked', 'canplay', 'loadeddata'], () => decoded(v) && (lastFrame || v.readyState >= 3), signal);
+            if (late) {
+                // A late callback inside a live insert must still show its opening
+                // frames. Play them muted while the soundtrack holds its position.
+                await waitForPlayback(v, signal);
+                if (signal.aborted) return;
+                showPicture(clip, false);
+                await v.play();
+                await wait(v, ['timeupdate', 'ended'], () => v.ended || v.currentTime >= at - .5 / clip.fps, signal, 500 / clip.fps);
+                if (signal.aborted) return;
+                v.pause();
+            }
+            // Calling play on an ended video would restart it from frame zero.
+            if (v.ended || Math.abs(v.currentTime - at) > .5 / clip.fps) v.currentTime = at;
+            // Both streams need future data before either clock can run again.
+            if (lastFrame) await waitForFrame(v, signal);
+            else await Promise.all([waitForPlayback(v, signal), waitForPlayback(active, signal)]);
             if (disposed || token !== epoch || signal.aborted || !desired) return;
             if (Math.abs(v.currentTime - at) > .5 / clip.fps) throw new Error('Picture frame unavailable.');
             if (next === staged) showPicture(clip, false);
@@ -318,7 +334,7 @@ export function attach(root, dotnet, project) {
             stagePicture(clip, frame);
         }
         if (staged && frame >= staged.start) {
-            if (ended || frame > staged.start || staged.video.readyState < 3 || !decoded(staged.video) || Math.abs(staged.video.currentTime - staged.at) > .5 / clip.fps) {
+            if (ended || frame > staged.start || !playable(active) || !playable(staged.video) || Math.abs(staged.video.currentTime - staged.at) > .5 / clip.fps) {
                 void bufferPicture(clip, staged, frame, ended);
                 return false;
             }
@@ -331,7 +347,7 @@ export function attach(root, dotnet, project) {
             if (ended || frame >= insertEnd(insert)) {
                 showing.controller.abort(); video.pause(); video.hidden = true; showing = null;
                 scheduleBoundary();
-            } else if (!video.ended && video.readyState < 3 && !(video.seeking && buffered(video, at))) {
+            } else if (!playable(active) || (!video.ended && video.readyState < 3 && !(video.seeking && buffered(video, at)))) {
                 // A corrective seek inside buffered data also fires "waiting".
                 // Pausing both clocks for that event can cause repeated restarts.
                 void bufferPicture(clip, showing, frame);
@@ -360,7 +376,12 @@ export function attach(root, dotnet, project) {
     };
     videos.forEach(v => {
         on(v, 'ended', () => { if (v === active) updateClock(); });
-        on(v, 'waiting', () => { if (v === active && desired) buffering.hidden = false; });
+        on(v, 'waiting', () => {
+            if (v === active && desired) {
+                buffering.hidden = false;
+                if (showing) updateClock();
+            }
+        });
         on(v, 'playing', () => { if (v === active && !transitioning) { buffering.hidden = true; scheduleBoundary(); } });
         on(v, 'error', () => { if (v === active && desired && !transitioning) { failedTarget = { index, offset: Math.max(0, time - before(index)) }; fail('This take is unavailable. Retry playback or restore the take.'); } });
     });

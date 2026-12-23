@@ -126,6 +126,30 @@ test('resuming animation after an expired insert never rewinds the soundtrack', 
     assert.equal(clock.paused, false);
     assert.ok(f.pictures.every(v => v.hidden));
 });
+test('a late live insert plays its opening frames while the soundtrack holds without rewinding', async t => {
+    const insert = { takeId: 'other', startFrame: 3, endFrameExclusive: 10, destination: 12 };
+    const f = await fixture(t, { clips: [clip('a', { inserts: [insert] })] });
+    const picture = f.pictures[0];
+    picture.readyState = 0;
+    await f.click('beginning');
+    await until(() => f.videos.some(v => !v.paused));
+    const clock = f.videos.find(v => !v.paused);
+    clock.readyState = 4;
+    clock.currentTime = 14 / 24;
+    f.tick();
+    assert.ok(clock.paused);
+    picture.readyState = 4;
+    await picture.emit('loadedmetadata');
+    await until(() => !picture.hidden && !picture.paused);
+    assert.equal(picture.currentTime, 3 / 24);
+    assert.ok(clock.paused);
+    picture.currentTime = 5 / 24;
+    await picture.emit('timeupdate');
+    await until(() => !clock.paused);
+    assert.equal(clock.currentTime, 14 / 24);
+    assert.equal(picture.currentTime, 5 / 24);
+    assert.equal(picture.paused, false);
+});
 test('native end before the final tick waits for the last inserted picture without replaying audio', async t => {
     const insert = { takeId: 'other', startFrame: 2, endFrameExclusive: 4, destination: 18 };
     const f = await fixture(t, { clips: [clip('a', { inserts: [insert] })] });

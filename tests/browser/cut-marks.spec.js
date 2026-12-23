@@ -174,7 +174,7 @@ test('adjacent picture inserts hold the soundtrack until the next source is deco
     ]);
 });
 
-test('a picture stream stalling mid-insert holds the soundtrack until more data arrives', async ({ page, request }, testInfo) => {
+for (const stalled of ['picture', 'soundtrack']) test(`a stalled ${stalled} holds both clocks mid-insert until more data arrives`, async ({ page, request }, testInfo) => {
     const { id, cut } = await setup(page, request);
     const [base, source] = cut.clips;
     base.inserts = [{ takeId: source.takeId, startFrame: 0, endFrameExclusive: 43, destination: 0 }];
@@ -185,7 +185,8 @@ test('a picture stream stalling mid-insert holds the soundtrack until more data 
     // Send the MP4 index and roughly a second of video, then withhold the rest.
     const file = testInfo.outputPath('stream.mp4');
     execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x384:rate=24:duration=2',
-        '-c:v', 'libx264', '-threads', '1', '-preset', 'ultrafast', '-crf', '15', '-g', '12', '-movflags', '+faststart', file]);
+        '-f', 'lavfi', '-i', 'sine=duration=2', '-c:a', 'aac', '-c:v', 'libx264', '-threads', '1',
+        '-preset', 'ultrafast', '-crf', '15', '-g', '12', '-movflags', '+faststart', file]);
     const mp4 = readFileSync(file);
     const split = Math.floor(mp4.length / 2);
     let release;
@@ -201,19 +202,26 @@ test('a picture stream stalling mid-insert holds the soundtrack until more data 
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     try {
         const url = `http://127.0.0.1:${server.address().port}/insert.mp4`;
-        await page.route('**/takes/' + source.takeId, route => route.continue({ url }));
+        const take = stalled === 'picture' ? source.takeId : base.takeId;
+        await page.route('**/takes/' + take, route => route.continue({ url }));
         const player = page.locator('.cut-player');
         const soundtrack = player.locator('video:not(.cut-picture):not([hidden])');
+        const picture = player.locator('.cut-picture:not([hidden])');
         await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
-        await expect(player.locator('.cut-picture:not([hidden])')).toBeVisible();
+        await expect(picture).toBeVisible();
         await expect.poll(() => soundtrack.evaluate(v => v.currentTime > .4 && v.paused)).toBe(true);
         const held = await soundtrack.evaluate(v => v.currentTime);
+        const heldPicture = await picture.evaluate(v => v.currentTime);
         expect(held).toBeLessThan(1.3);
+        expect(Math.abs(heldPicture - held)).toBeLessThan(1 / base.fps);
+        expect(await picture.evaluate(v => v.paused)).toBe(true);
         await expect(player.locator('.cut-buffering')).toBeVisible();
         await page.waitForTimeout(200);
         expect(await soundtrack.evaluate(v => v.currentTime)).toBeCloseTo(held, 3);
+        expect(await picture.evaluate(v => v.currentTime)).toBeCloseTo(heldPicture, 3);
         release();
-        await expect.poll(() => soundtrack.evaluate((v, held) => !v.paused && v.currentTime > held + .1, held)).toBe(true);
+        await expect.poll(() => player.locator('video:not([hidden])').evaluateAll((both, held) =>
+            both.length === 2 && both.every(v => !v.paused && v.currentTime > held + .1), held)).toBe(true);
         await expect(player.getByText('End of cut', { exact: true })).toBeVisible();
     } finally {
         release();
