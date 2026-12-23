@@ -206,6 +206,30 @@ test('native end before the final tick waits for the last inserted picture witho
     await f.shown(3);
     assert.equal(f.element.dataset.playing, 'false');
 });
+test('a quarter-frame-early timeupdate cannot hand off before the final insert frame', async t => {
+    const insert = { takeId: 'other', startFrame: 2, endFrameExclusive: 4, destination: 18 };
+    const f = await fixture(t, { clips: [clip('a', { inserts: [insert] }), clip('b')] });
+    for (const v of [...f.videos, ...f.pictures]) v.readyState = 4;
+    await f.click('beginning');
+    await until(() => f.videos.some(v => !v.paused));
+    const clock = f.videos.find(v => !v.paused);
+    const following = f.videos.find(v => v !== clock);
+    const picture = f.pictures[0];
+    clock.currentTime = 20 / 24; clock.ended = true; clock.paused = true;
+    await clock.emit('ended');
+    await until(() => !picture.hidden && !picture.paused);
+    picture.currentTime = (3 - .25) / 24;
+    picture.seeking = true;
+    await picture.emit('timeupdate');
+    await until(() => picture.paused);
+    assert.equal(picture.currentTime, 3 / 24);
+    assert.equal(picture.hidden, false);
+    assert.ok(following.paused);
+    picture.seeking = false;
+    await picture.emit('seeked');
+    await until(() => !following.paused);
+    assert.equal(f.element.dataset.clipId, 'b');
+});
 test('seeking away while an insert is buffering cancels its pending playback', async t => {
     const insert = { takeId: 'other', startFrame: 2, endFrameExclusive: 7, destination: 5 };
     const f = await fixture(t, { clips: [clip('a', { inserts: [insert] })] });

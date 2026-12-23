@@ -294,7 +294,8 @@ export function attach(root, dotnet, project) {
         if (!showing) active.hidden = true;
         const late = next === staged && frame > next.start;
         const stopped = !lastFrame && (next === showing || late) ? active.currentTime : frame / clip.fps;
-        const at = stopped + (next.insert.startFrame - next.insert.destination) / clip.fps;
+        const sourceFrame = next.insert.startFrame + frame - next.insert.destination;
+        const at = lastFrame ? sourceFrame / clip.fps : stopped + (next.insert.startFrame - next.insert.destination) / clip.fps;
         time = before(index) + stopped - clip.startFrame / clip.fps;
         showPosition(true);
         try {
@@ -322,13 +323,19 @@ export function attach(root, dotnet, project) {
                     return;
                 }
             }
-            // Calling play on an ended video would restart it from frame zero.
-            if (v.ended || Math.abs(v.currentTime - at) > .5 / clip.fps) v.currentTime = at;
-            // Both streams need future data before either clock can run again.
-            if (lastFrame) await waitForFrame(v, signal);
-            else await Promise.all([waitForPlayback(v, signal), waitForPlayback(active, signal)]);
+            if (lastFrame) {
+                // A paused decoder cannot advance the last fraction of a frame.
+                // Seek explicitly even when the playback drift would be acceptable.
+                v.currentTime = at;
+                await waitForFrame(v, signal);
+            } else {
+                // Calling play on an ended video would restart it from frame zero.
+                if (v.ended || Math.abs(v.currentTime - at) > .5 / clip.fps) v.currentTime = at;
+                await Promise.all([waitForPlayback(v, signal), waitForPlayback(active, signal)]);
+            }
             if (disposed || token !== epoch || signal.aborted || !desired) return;
-            if (Math.abs(v.currentTime - at) > .5 / clip.fps) throw new Error('Picture frame unavailable.');
+            const onTarget = lastFrame ? Math.floor(v.currentTime * clip.fps + 1e-4) === sourceFrame : Math.abs(v.currentTime - at) <= .5 / clip.fps;
+            if (!onTarget) throw new Error('Picture frame unavailable.');
             if (next === staged) showPicture(clip, false);
             active.hidden = false; buffering.hidden = true;
             if (lastFrame) {
