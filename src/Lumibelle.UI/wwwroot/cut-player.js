@@ -201,7 +201,10 @@ export function attach(root, dotnet, project) {
             root.dataset.clipId = clips[i].id; message.textContent = `${i + 1} / ${clips.length} · ${clips[i].shotTitle}`;
             const clip = clips[i];
             const first = Math.floor(active.currentTime * clip.fps + 1e-6);
-            remaining = (clip.inserts ?? []).filter(p => p.destination < clip.endFrameExclusive).sort((a, b) => a.destination - b.destination);
+            // Only an explicit start/seek can omit earlier inserts. Once playback
+            // starts, a delayed callback still owes every queued picture.
+            remaining = (clip.inserts ?? []).filter(p => p.destination < clip.endFrameExclusive && first < insertEnd(p))
+                .sort((a, b) => a.destination - b.destination);
             stagePicture(clip, first);
             if (desired && syncPicture(clip, active.currentTime)) await active.play();
             if (disposed || token !== epoch) return;
@@ -257,7 +260,6 @@ export function attach(root, dotnet, project) {
         pictures.forEach(v => { v.pause(); v.hidden = true; });
     }
     function stagePicture(clip, first) {
-        while (remaining.length && first >= insertEnd(remaining[0])) remaining.shift();
         const insert = remaining.shift();
         if (!insert) return;
         const video = pictures.find(v => v !== showing?.video);
@@ -269,8 +271,13 @@ export function attach(root, dotnet, project) {
         ready.catch(() => {}); // Report preload failures when playback reaches this insert.
         staged = { insert, video, controller, start, at, ready };
     }
+    function hidePicture() {
+        if (!showing) return;
+        showing.controller.abort(); showing.video.pause(); showing.video.hidden = true;
+        showing = null;
+    }
     function showPicture(clip, play = true) {
-        if (showing) { showing.controller.abort(); showing.video.pause(); showing.video.hidden = true; }
+        hidePicture();
         showing = staged; staged = null;
         const current = showing;
         current.video.hidden = false;
@@ -285,8 +292,8 @@ export function attach(root, dotnet, project) {
         transitioning = true; buffering.hidden = false;
         active.pause(); showing?.video.pause();
         if (!showing) active.hidden = true;
-        const late = next === staged && frame > next.start && !lastFrame;
-        const stopped = next === showing || late ? active.currentTime : frame / clip.fps;
+        const late = next === staged && frame > next.start;
+        const stopped = !lastFrame && (next === showing || late) ? active.currentTime : frame / clip.fps;
         const at = stopped + (next.insert.startFrame - next.insert.destination) / clip.fps;
         time = before(index) + stopped - clip.startFrame / clip.fps;
         showPosition(true);
@@ -295,15 +302,25 @@ export function attach(root, dotnet, project) {
             if (signal.aborted) return;
             const v = next.video;
             if (late) {
-                // A late callback inside a live insert must still show its opening
-                // frames. Play them muted while the soundtrack holds its position.
+                // Play missed pictures in order while the soundtrack holds. A
+                // long stall can span multiple inserts, even at the end of a clip.
+                const past = frame >= insertEnd(next.insert);
+                const target = past ? next.insert.endFrameExclusive / clip.fps : at;
                 await waitForPlayback(v, signal);
                 if (signal.aborted) return;
                 showPicture(clip, false);
                 await v.play();
-                await wait(v, ['timeupdate', 'ended'], () => v.ended || v.currentTime >= at - .5 / clip.fps, signal, 500 / clip.fps);
+                await wait(v, ['timeupdate', 'ended'], () => v.ended || v.currentTime >= target - .5 / clip.fps, signal, 500 / clip.fps);
                 if (signal.aborted) return;
                 v.pause();
+                if (past) {
+                    hidePicture();
+                    active.hidden = false; transitioning = false; buffering.hidden = true;
+                    if (!syncPicture(clip, active.currentTime, lastFrame)) return;
+                    if (lastFrame) advance();
+                    else await active.play();
+                    return;
+                }
             }
             // Calling play on an ended video would restart it from frame zero.
             if (v.ended || Math.abs(v.currentTime - at) > .5 / clip.fps) v.currentTime = at;
@@ -323,16 +340,12 @@ export function attach(root, dotnet, project) {
             transitioning = false;
             await Promise.all([v.play(), active.play()]);
         } catch (e) {
-            if (!disposed && token === epoch && desired && !signal.aborted)
+            if (!disposed && token === epoch && desired && (!signal.aborted || e.name !== 'AbortError'))
                 fail(e.name === 'NotAllowedError' ? 'Press Play to allow playback with sound.' : 'Restore the missing picture insert or remove it.');
         }
     }
     function syncPicture(clip, seconds, ended = false) {
         const frame = ended ? clip.endFrameExclusive - 1 : Math.floor(seconds * clip.fps + 1e-6);
-        if (staged && frame >= insertEnd(staged.insert)) {
-            staged.controller.abort(); staged = null;
-            stagePicture(clip, frame);
-        }
         if (staged && frame >= staged.start) {
             if (ended || frame > staged.start || !playable(active) || !playable(staged.video) || Math.abs(staged.video.currentTime - staged.at) > .5 / clip.fps) {
                 void bufferPicture(clip, staged, frame, ended);
@@ -345,9 +358,12 @@ export function attach(root, dotnet, project) {
             const { insert, video } = showing;
             const at = seconds + (insert.startFrame - insert.destination) / clip.fps;
             if (ended || frame >= insertEnd(insert)) {
-                showing.controller.abort(); video.pause(); video.hidden = true; showing = null;
+                hidePicture();
                 scheduleBoundary();
-            } else if (!playable(active) || (!video.ended && video.readyState < 3 && !(video.seeking && buffered(video, at)))) {
+            } else if (video.ended && frame + 1 === insertEnd(insert)) {
+                // The native last frame is already on screen. Let the clock finish it.
+                return true;
+            } else if (!playable(active) || video.ended || video.paused || (video.readyState < 3 && !(video.seeking && buffered(video, at)))) {
                 // A corrective seek inside buffered data also fires "waiting".
                 // Pausing both clocks for that event can cause repeated restarts.
                 void bufferPicture(clip, showing, frame);
@@ -359,6 +375,7 @@ export function attach(root, dotnet, project) {
     pictures.forEach(v => {
         on(v, 'error', () => { if (showing?.video === v && desired) fail('Restore the missing picture insert or remove it.'); });
         on(v, 'waiting', () => { if (showing?.video === v) updateClock(); });
+        on(v, 'ended', () => { if (showing?.video === v) updateClock(); });
     });
     function updateClock() {
         if (!disposed && desired && !transitioning && active.readyState >= 1 && clips[index]) {
