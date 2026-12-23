@@ -66,8 +66,8 @@ async function fixture(t, { clips = [clip(), clip('b')], selected = 'a', fetchFr
     const pictures = [new Element(), new Element()];
     const element = new Element(); element.querySelector = get;
     element.querySelectorAll = selector => selector === '.cut-picture' ? pictures : videos;
-    let player, version = 7, unavailable = [], previewSelection = 0, callbacks;
-    const f = { element, videos, pictures, calls, requests, frames, get, button: name => get(`[data-action=${name}]`),
+    let player, version = 7, unavailable = [], previewSelection = 0, callbacks, tick;
+    const f = { element, videos, pictures, calls, requests, frames, get, tick: () => tick(), button: name => get(`[data-action=${name}]`),
         async click(name) { await this.button(name).emit('click'); },
         async source(frame) { const input = this.button('source-frame'); input.value = String(frame + 1); await input.emit('input'); },
         async shown(frame, id) { await until(() => element.dataset.frameReady === 'true' && Number(element.dataset.frameIndex) === frame && (!id || element.dataset.clipId === id)); },
@@ -78,7 +78,7 @@ async function fixture(t, { clips = [clip(), clip('b')], selected = 'a', fetchFr
         get clips() { return copy(clips); }, get version() { return version; }, get callbacks() { return callbacks; }
     };
     const context = vm.createContext({ console, AbortController, DOMException, setTimeout, clearTimeout,
-        setInterval: () => 0, clearInterval() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {},
+        setInterval: () => 0, clearInterval() {}, requestAnimationFrame: fn => { tick = fn; return 1; }, cancelAnimationFrame() {},
         document: new Element(), window: new Element(),
         Image: class { async decode() {} },
         URL: { createObjectURL: () => `blob:${frames.push(true)}`, revokeObjectURL() {} },
@@ -114,6 +114,39 @@ async function fixture(t, { clips = [clip(), clip('b')], selected = 'a', fetchFr
     return f;
 }
 
+test('resuming animation after an expired insert never rewinds the soundtrack', async t => {
+    const insert = { takeId: 'other', startFrame: 2, endFrameExclusive: 7, destination: 8 };
+    const f = await fixture(t, { clips: [clip('a', { inserts: [insert] })] });
+    await f.click('beginning');
+    await until(() => f.videos.some(v => !v.paused));
+    const clock = f.videos.find(v => !v.paused);
+    clock.currentTime = 16 / 24;
+    f.tick();
+    assert.equal(clock.currentTime, 16 / 24);
+    assert.equal(clock.paused, false);
+    assert.ok(f.pictures.every(v => v.hidden));
+});
+test('native end before the final tick waits for the last inserted picture without replaying audio', async t => {
+    const insert = { takeId: 'other', startFrame: 2, endFrameExclusive: 4, destination: 18 };
+    const f = await fixture(t, { clips: [clip('a', { inserts: [insert] })] });
+    const picture = f.pictures[0];
+    picture.readyState = 0;
+    await f.click('beginning');
+    await until(() => f.videos.some(v => !v.paused));
+    const clock = f.videos.find(v => !v.paused);
+    clock.currentTime = 20 / 24; clock.ended = true; clock.paused = true;
+    await clock.emit('ended');
+    assert.equal(f.element.dataset.playing, 'true');
+    assert.equal(f.get('.cut-buffering').hidden, false);
+    picture.readyState = 3;
+    await picture.emit('loadedmetadata');
+    await until(() => !picture.hidden);
+    assert.equal(picture.currentTime, 3 / 24);
+    assert.equal(clock.currentTime, 20 / 24);
+    assert.ok(clock.paused);
+    await f.shown(3);
+    assert.equal(f.element.dataset.playing, 'false');
+});
 test('seeking away while an insert is buffering cancels its pending playback', async t => {
     const insert = { takeId: 'other', startFrame: 2, endFrameExclusive: 7, destination: 5 };
     const f = await fixture(t, { clips: [clip('a', { inserts: [insert] })] });

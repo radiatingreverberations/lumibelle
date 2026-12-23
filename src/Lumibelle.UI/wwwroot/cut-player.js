@@ -198,8 +198,7 @@ export function attach(root, dotnet, project) {
             root.dataset.clipId = clips[i].id; message.textContent = `${i + 1} / ${clips.length} · ${clips[i].shotTitle}`;
             const clip = clips[i];
             const first = Math.floor(active.currentTime * clip.fps + 1e-6);
-            remaining = (clip.inserts ?? []).filter(p => p.destination < clip.endFrameExclusive &&
-                first < p.destination + p.endFrameExclusive - p.startFrame).sort((a, b) => a.destination - b.destination);
+            remaining = (clip.inserts ?? []).filter(p => p.destination < clip.endFrameExclusive).sort((a, b) => a.destination - b.destination);
             stagePicture(clip, first);
             if (desired && syncPicture(clip, active.currentTime)) await active.play();
             if (disposed || token !== epoch) return;
@@ -231,13 +230,31 @@ export function attach(root, dotnet, project) {
         order: (id, beforeId, v) => dotnet.invokeMethodAsync('ReorderClip', id, beforeId, v)
     });
     // Keep the next insert on a separate decoder, even when two inserts touch.
-    let remaining = [], staged = null, showing = null;
+    let remaining = [], staged = null, showing = null, boundaryTimer;
+    const insertEnd = p => p.destination + p.endFrameExclusive - p.startFrame;
+    function buffered(video, seconds) {
+        const ranges = video.buffered;
+        for (let i = 0; i < ranges.length; ++i)
+            if (ranges.start(i) <= seconds && seconds < ranges.end(i)) return true;
+        return false;
+    }
+    // The soundtrack can keep playing when the browser throttles animation frames.
+    function scheduleBoundary() {
+        clearTimeout(boundaryTimer);
+        if (!desired || transitioning || active.paused || (!staged && !showing)) return;
+        const frame = showing ? insertEnd(showing.insert) : staged.start;
+        const delay = 1000 * (frame / clips[index].fps - active.currentTime);
+        boundaryTimer = setTimeout(() => { updateClock(); scheduleBoundary(); }, Math.max(4, delay));
+    }
     function resetPictures() {
+        clearTimeout(boundaryTimer);
         staged?.controller.abort();
+        showing?.controller.abort();
         staged = showing = null; remaining = [];
         pictures.forEach(v => { v.pause(); v.hidden = true; });
     }
     function stagePicture(clip, first) {
+        while (remaining.length && first >= insertEnd(remaining[0])) remaining.shift();
         const insert = remaining.shift();
         if (!insert) return;
         const video = pictures.find(v => v !== showing?.video);
@@ -249,43 +266,60 @@ export function attach(root, dotnet, project) {
         ready.catch(() => {}); // Report preload failures when playback reaches this insert.
         staged = { insert, video, controller, start, at, ready };
     }
-    function showPicture(clip) {
-        if (showing) { showing.video.pause(); showing.video.hidden = true; }
+    function showPicture(clip, play = true) {
+        if (showing) { showing.controller.abort(); showing.video.pause(); showing.video.hidden = true; }
         showing = staged; staged = null;
         const current = showing;
         current.video.hidden = false;
-        current.video.play().catch(e => {
+        if (play) current.video.play().catch(e => {
             if (showing === current && e.name !== 'AbortError') fail('Picture insert playback failed.');
         });
         stagePicture(clip, clip.startFrame);
+        scheduleBoundary();
     }
-    async function bufferPicture(clip, next) {
+    async function bufferPicture(clip, next, frame, lastFrame = false) {
         const token = epoch, signal = next.controller.signal;
         transitioning = true; buffering.hidden = false;
         active.pause(); showing?.video.pause();
         if (!showing) active.hidden = true;
-        // A late animation tick must not skip the first frames of a short insert.
-        active.currentTime = next.start / clip.fps;
-        time = before(index) + (next.start - clip.startFrame) / clip.fps;
+        // Catch the picture up to the paused clock. Never replay elapsed audio.
+        const stopped = next === showing ? active.currentTime : frame / clip.fps;
+        const at = stopped + (next.insert.startFrame - next.insert.destination) / clip.fps;
+        time = before(index) + stopped - clip.startFrame / clip.fps;
         showPosition(true);
         try {
-            await Promise.all([next.ready, waitForFrame(active, signal)]);
-            if (!decoded(next.video)) await waitForFrame(next.video, signal);
-            if (disposed || token !== epoch || staged !== next || !desired) return;
-            if (Math.abs(next.video.currentTime - next.at) > .5 / clip.fps) throw new Error('Picture frame unavailable.');
-            showPicture(clip);
-            active.hidden = false; transitioning = false; buffering.hidden = true;
-            await active.play();
+            await next.ready;
+            if (signal.aborted) return;
+            const v = next.video;
+            if (Math.abs(v.currentTime - at) > .5 / clip.fps) v.currentTime = at;
+            // HAVE_CURRENT_DATA alone is insufficient to resume a stalled stream.
+            await wait(v, ['seeked', 'canplay', 'loadeddata'], () => decoded(v) && (lastFrame || v.readyState >= 3), signal);
+            if (disposed || token !== epoch || signal.aborted || !desired) return;
+            if (Math.abs(v.currentTime - at) > .5 / clip.fps) throw new Error('Picture frame unavailable.');
+            if (next === staged) showPicture(clip, false);
+            active.hidden = false; buffering.hidden = true;
+            if (lastFrame) {
+                // A native ended event may beat the last tick. Present the final
+                // requested frame before handing off, without restarting the audio.
+                boundaryTimer = setTimeout(() => { transitioning = false; advance(); }, 1000 / clip.fps);
+                return;
+            }
+            transitioning = false;
+            await Promise.all([v.play(), active.play()]);
         } catch (e) {
-            if (!disposed && token === epoch && desired)
+            if (!disposed && token === epoch && desired && !signal.aborted)
                 fail(e.name === 'NotAllowedError' ? 'Press Play to allow playback with sound.' : 'Restore the missing picture insert or remove it.');
         }
     }
-    function syncPicture(clip, seconds) {
-        const frame = Math.floor(seconds * clip.fps + 1e-6);
+    function syncPicture(clip, seconds, ended = false) {
+        const frame = ended ? clip.endFrameExclusive - 1 : Math.floor(seconds * clip.fps + 1e-6);
+        if (staged && frame >= insertEnd(staged.insert)) {
+            staged.controller.abort(); staged = null;
+            stagePicture(clip, frame);
+        }
         if (staged && frame >= staged.start) {
-            if (frame > staged.start || !decoded(staged.video) || Math.abs(staged.video.currentTime - staged.at) > .5 / clip.fps) {
-                void bufferPicture(clip, staged);
+            if (ended || frame > staged.start || staged.video.readyState < 3 || !decoded(staged.video) || Math.abs(staged.video.currentTime - staged.at) > .5 / clip.fps) {
+                void bufferPicture(clip, staged, frame, ended);
                 return false;
             }
             showPicture(clip);
@@ -294,29 +328,40 @@ export function attach(root, dotnet, project) {
         if (showing) {
             const { insert, video } = showing;
             const at = seconds + (insert.startFrame - insert.destination) / clip.fps;
-            if (frame >= insert.destination + insert.endFrameExclusive - insert.startFrame) {
-                video.pause(); video.hidden = true; showing = null;
-            } else if (decoded(video) && Math.abs(video.currentTime - at) > .5 / clip.fps) video.currentTime = at;
+            if (ended || frame >= insertEnd(insert)) {
+                showing.controller.abort(); video.pause(); video.hidden = true; showing = null;
+                scheduleBoundary();
+            } else if (!video.ended && video.readyState < 3 && !(video.seeking && buffered(video, at))) {
+                // A corrective seek inside buffered data also fires "waiting".
+                // Pausing both clocks for that event can cause repeated restarts.
+                void bufferPicture(clip, showing, frame);
+                return false;
+            } else if (decoded(video) && Math.abs(video.currentTime - at) > 1 / clip.fps) video.currentTime = at;
         }
         return true;
     }
-    pictures.forEach(v => on(v, 'error', () => {
-        if (showing?.video === v && desired) fail('Restore the missing picture insert or remove it.');
-    }));
-    const tick = () => {
-        if (disposed) return;
-        if (desired && !transitioning && active.readyState >= 1 && clips[index]) {
+    pictures.forEach(v => {
+        on(v, 'error', () => { if (showing?.video === v && desired) fail('Restore the missing picture insert or remove it.'); });
+        on(v, 'waiting', () => { if (showing?.video === v) updateClock(); });
+    });
+    function updateClock() {
+        if (!disposed && desired && !transitioning && active.readyState >= 1 && clips[index]) {
             time = before(index) + Math.max(0, Math.min(duration(clips[index]), active.currentTime - clips[index].startFrame / clips[index].fps));
-            if (syncPicture(clips[index], active.currentTime)) {
-                showPosition(true); if (active.currentTime >= clips[index].endFrameExclusive / clips[index].fps) advance();
+            const ended = active.ended || active.currentTime >= clips[index].endFrameExclusive / clips[index].fps;
+            if (syncPicture(clips[index], active.currentTime, ended)) {
+                showPosition(true); if (ended) advance();
             }
         }
+    }
+    const tick = () => {
+        if (disposed) return;
+        updateClock();
         tickId = requestAnimationFrame(tick);
     };
     videos.forEach(v => {
-        on(v, 'ended', () => { if (v === active) advance(); });
+        on(v, 'ended', () => { if (v === active) updateClock(); });
         on(v, 'waiting', () => { if (v === active && desired) buffering.hidden = false; });
-        on(v, 'playing', () => { if (v === active && !transitioning) buffering.hidden = true; });
+        on(v, 'playing', () => { if (v === active && !transitioning) { buffering.hidden = true; scheduleBoundary(); } });
         on(v, 'error', () => { if (v === active && desired && !transitioning) { failedTarget = { index, offset: Math.max(0, time - before(index)) }; fail('This take is unavailable. Retry playback or restore the take.'); } });
     });
     on(previewSelected, 'click', () => {
