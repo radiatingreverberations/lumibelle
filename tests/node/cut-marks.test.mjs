@@ -159,6 +159,24 @@ test('a picture reaching native EOF ahead of the soundtrack is cued and restarte
     assert.equal(clock.currentTime, 9 / 24);
     assert.equal(picture.hidden, false);
 });
+for (const length of [4, 5]) test(`an insert ending on source frame 3 holds the selected frame at native EOF of a ${length}-frame take`, async t => {
+    const insert = { takeId: 'other', startFrame: 2, endFrameExclusive: 4, destination: 18 };
+    const f = await fixture(t, { clips: [clip('a', { inserts: [insert] }), clip('b')] });
+    for (const v of [...f.videos, ...f.pictures]) v.readyState = 4;
+    await f.click('beginning');
+    await until(() => f.videos.some(v => !v.paused));
+    const clock = f.videos.find(v => !v.paused);
+    clock.currentTime = 18 / 24;
+    f.tick();
+    const picture = f.pictures.find(v => !v.hidden);
+    picture.currentTime = length / 24;
+    picture.paused = true; picture.ended = true; picture.readyState = 2;
+    clock.currentTime = 19 / 24;
+    await picture.emit('ended');
+    assert.equal(picture.currentTime, (length === 4 ? 4 : 3) / 24);
+    assert.ok(picture.paused && !picture.hidden);
+    assert.equal(clock.currentTime, 19 / 24);
+});
 test('a late live insert plays its opening frames while the soundtrack holds without rewinding', async t => {
     const insert = { takeId: 'other', startFrame: 3, endFrameExclusive: 10, destination: 12 };
     const f = await fixture(t, { clips: [clip('a', { inserts: [insert] })] });

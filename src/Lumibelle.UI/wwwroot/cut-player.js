@@ -238,6 +238,10 @@ export function attach(root, dotnet, project) {
     // Keep the next insert on a separate decoder, even when two inserts touch.
     let remaining = [], staged = null, showing = null, boundaryTimer;
     const insertEnd = p => p.destination + p.endFrameExclusive - p.startFrame;
+    // At native EOF currentTime is the end of the last frame, not its start.
+    const displayedFrame = (video, fps) => video.ended
+        ? Math.ceil(video.currentTime * fps - 1e-4) - 1
+        : Math.floor(video.currentTime * fps + 1e-4);
     function buffered(video, seconds) {
         const ranges = video.buffered;
         for (let i = 0; i < ranges.length; ++i)
@@ -302,7 +306,7 @@ export function attach(root, dotnet, project) {
         active.pause(); showing?.video.pause();
         if (!showing) active.hidden = true;
         const late = next === staged && frame > next.start;
-        const lastFrame = ended || (next === showing && frame >= insertEnd(next.insert));
+        const lastFrame = ended || (next === showing && frame + 1 >= Math.min(clip.endFrameExclusive, insertEnd(next.insert)));
         const stopped = !ended && (next === showing || late) ? active.currentTime : frame / clip.fps;
         const sourceFrame = next.insert.startFrame + Math.min(frame, insertEnd(next.insert) - 1) - next.insert.destination;
         const at = lastFrame ? sourceFrame / clip.fps : stopped + (next.insert.startFrame - next.insert.destination) / clip.fps;
@@ -341,11 +345,17 @@ export function attach(root, dotnet, project) {
                 await Promise.all([waitForPlayback(v, signal), waitForPlayback(active, signal)]);
             }
             if (disposed || token !== epoch || signal.aborted || !desired) return;
-            const onTarget = lastFrame ? Math.floor(v.currentTime * clip.fps + 1e-4) === sourceFrame : Math.abs(v.currentTime - at) <= .5 / clip.fps;
+            const onTarget = lastFrame ? displayedFrame(v, clip.fps) === sourceFrame : Math.abs(v.currentTime - at) <= .5 / clip.fps;
             if (!onTarget) throw new Error('Picture frame unavailable.');
             if (next === staged) showPicture(clip, false);
             active.hidden = false; buffering.hidden = true;
             if (lastFrame) {
+                if (!ended && frame < insertEnd(next.insert)) {
+                    // The clock still has this frame to play. Keep the picture
+                    // paused on it while the soundtrack completes the interval.
+                    continueAtBoundary(clip, false);
+                    return;
+                }
                 // Hold the final frame before replacing either the picture or the clip.
                 boundaryTimer = setTimeout(() => continueAtBoundary(clip, ended), 1000 / clip.fps);
                 return;
@@ -359,10 +369,18 @@ export function attach(root, dotnet, project) {
     }
     function syncPicture(clip, seconds, ended = false) {
         const frame = ended ? clip.endFrameExclusive - 1 : Math.floor(seconds * clip.fps + 1e-6);
-        if (showing && (ended || frame >= insertEnd(showing.insert))) {
+        if (showing && (ended || frame + 1 >= Math.min(clip.endFrameExclusive, insertEnd(showing.insert)))) {
             const { insert, video } = showing;
-            const last = insert.startFrame + Math.min(clip.endFrameExclusive, insertEnd(insert)) - insert.destination - 1;
-            if (!decoded(video) || Math.floor(video.currentTime * clip.fps + 1e-4) < last) {
+            const end = Math.min(clip.endFrameExclusive, insertEnd(insert));
+            const last = insert.startFrame + end - insert.destination - 1;
+            if (!ended && frame + 1 === end) {
+                // Hold the selected endpoint. The source can run beyond the trim,
+                // including all the way to its own EOF during a delayed callback.
+                video.pause();
+                if (!video.seeking && displayedFrame(video, clip.fps) !== last) video.currentTime = last / clip.fps;
+                if (decoded(video)) return true;
+            }
+            if (!decoded(video) || displayedFrame(video, clip.fps) !== last) {
                 void bufferPicture(clip, showing, frame, ended);
                 return false;
             }
@@ -381,9 +399,6 @@ export function attach(root, dotnet, project) {
             if (ended || frame >= insertEnd(insert)) {
                 hidePicture();
                 scheduleBoundary();
-            } else if (video.ended && frame + 1 === insertEnd(insert)) {
-                // The native last frame is already on screen. Let the clock finish it.
-                return true;
             } else if (!playable(active) || video.ended || video.paused || (video.readyState < 3 && !(video.seeking && buffered(video, at)))) {
                 // A corrective seek inside buffered data also fires "waiting".
                 // Pausing both clocks for that event can cause repeated restarts.
