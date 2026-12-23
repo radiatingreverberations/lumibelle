@@ -206,6 +206,34 @@ test('native end before the final tick waits for the last inserted picture witho
     await f.shown(3);
     assert.equal(f.element.dataset.playing, 'false');
 });
+for (const adjacent of [false, true]) test(`a lagging visible insert reaches its last frame before the next ${adjacent ? 'insert' : 'clip'} starts`, async t => {
+    const inserts = [{ takeId: 'other', startFrame: 2, endFrameExclusive: 4, destination: 18 }];
+    if (adjacent) inserts.push({ takeId: 'next', startFrame: 7, endFrameExclusive: 10, destination: 20 });
+    const f = await fixture(t, { clips: [clip('a', { inserts, endFrameExclusive: adjacent ? 23 : 20 }), clip('b')] });
+    for (const v of [...f.videos, ...f.pictures]) v.readyState = 4;
+    await f.click('beginning');
+    await until(() => f.videos.some(v => !v.paused));
+    const clock = f.videos.find(v => !v.paused);
+    const picture = f.pictures[0];
+    const following = adjacent ? f.pictures[1] : f.videos.find(v => v !== clock);
+    clock.currentTime = 18 / 24;
+    f.tick();
+    assert.equal(picture.currentTime, 2 / 24);
+    assert.equal(picture.hidden, false);
+    clock.currentTime = 20 / 24;
+    if (adjacent) f.tick();
+    else {
+        clock.ended = true; clock.paused = true;
+        await clock.emit('ended');
+    }
+    await until(() => picture.paused && picture.currentTime === 3 / 24);
+    assert.equal(picture.hidden, false);
+    assert.ok(following.paused);
+    await until(() => !following.paused);
+    assert.equal(picture.hidden, true);
+    assert.equal(following.hidden, false);
+    assert.equal(clock.currentTime, 20 / 24);
+});
 test('a quarter-frame-early timeupdate cannot hand off before the final insert frame', async t => {
     const insert = { takeId: 'other', startFrame: 2, endFrameExclusive: 4, destination: 18 };
     const f = await fixture(t, { clips: [clip('a', { inserts: [insert] }), clip('b')] });

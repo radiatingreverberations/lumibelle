@@ -287,14 +287,24 @@ export function attach(root, dotnet, project) {
         stagePicture(clip, clip.startFrame);
         scheduleBoundary();
     }
-    async function bufferPicture(clip, next, frame, lastFrame = false) {
+    function continueAtBoundary(clip, ended) {
+        active.hidden = false; transitioning = false; buffering.hidden = true;
+        if (!syncPicture(clip, active.currentTime, ended)) return;
+        if (ended) { advance(); return; }
+        const token = epoch;
+        active.play().catch(e => {
+            if (token === epoch && desired && e.name !== 'AbortError') fail('The soundtrack could not resume.');
+        });
+    }
+    async function bufferPicture(clip, next, frame, ended = false) {
         const token = epoch, signal = next.controller.signal;
         transitioning = true; buffering.hidden = false;
         active.pause(); showing?.video.pause();
         if (!showing) active.hidden = true;
         const late = next === staged && frame > next.start;
-        const stopped = !lastFrame && (next === showing || late) ? active.currentTime : frame / clip.fps;
-        const sourceFrame = next.insert.startFrame + frame - next.insert.destination;
+        const lastFrame = ended || (next === showing && frame >= insertEnd(next.insert));
+        const stopped = !ended && (next === showing || late) ? active.currentTime : frame / clip.fps;
+        const sourceFrame = next.insert.startFrame + Math.min(frame, insertEnd(next.insert) - 1) - next.insert.destination;
         const at = lastFrame ? sourceFrame / clip.fps : stopped + (next.insert.startFrame - next.insert.destination) / clip.fps;
         time = before(index) + stopped - clip.startFrame / clip.fps;
         showPosition(true);
@@ -316,10 +326,7 @@ export function attach(root, dotnet, project) {
                 v.pause();
                 if (past) {
                     hidePicture();
-                    active.hidden = false; transitioning = false; buffering.hidden = true;
-                    if (!syncPicture(clip, active.currentTime, lastFrame)) return;
-                    if (lastFrame) advance();
-                    else await active.play();
+                    continueAtBoundary(clip, ended);
                     return;
                 }
             }
@@ -339,20 +346,27 @@ export function attach(root, dotnet, project) {
             if (next === staged) showPicture(clip, false);
             active.hidden = false; buffering.hidden = true;
             if (lastFrame) {
-                // A native ended event may beat the last tick. Present the final
-                // requested frame before handing off, without restarting the audio.
-                boundaryTimer = setTimeout(() => { transitioning = false; advance(); }, 1000 / clip.fps);
+                // Hold the final frame before replacing either the picture or the clip.
+                boundaryTimer = setTimeout(() => continueAtBoundary(clip, ended), 1000 / clip.fps);
                 return;
             }
             transitioning = false;
             await Promise.all([v.play(), active.play()]);
         } catch (e) {
-            if (!disposed && token === epoch && desired && (!signal.aborted || e.name !== 'AbortError'))
+            if (!disposed && token === epoch && desired && !signal.aborted)
                 fail(e.name === 'NotAllowedError' ? 'Press Play to allow playback with sound.' : 'Restore the missing picture insert or remove it.');
         }
     }
     function syncPicture(clip, seconds, ended = false) {
         const frame = ended ? clip.endFrameExclusive - 1 : Math.floor(seconds * clip.fps + 1e-6);
+        if (showing && (ended || frame >= insertEnd(showing.insert))) {
+            const { insert, video } = showing;
+            const last = insert.startFrame + Math.min(clip.endFrameExclusive, insertEnd(insert)) - insert.destination - 1;
+            if (!decoded(video) || Math.floor(video.currentTime * clip.fps + 1e-4) < last) {
+                void bufferPicture(clip, showing, frame, ended);
+                return false;
+            }
+        }
         if (staged && frame >= staged.start) {
             if (ended || frame > staged.start || !playable(active) || !playable(staged.video) || Math.abs(staged.video.currentTime - staged.at) > .5 / clip.fps) {
                 void bufferPicture(clip, staged, frame, ended);
