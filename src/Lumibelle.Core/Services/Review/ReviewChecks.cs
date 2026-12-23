@@ -167,7 +167,8 @@ public static partial class ReviewChecks
             yield return new(Cut, ReviewSeverity.Problem, outdated == all ? "The cut uses another take than the one selected for this shot."
                 : $"{outdated} of this shot's {all} clips in the cut {(outdated == 1 ? "uses" : "use")} another take than the one selected.") { ShotId = row.Id, ShotNumber = row.Number, TakeId = take };
         }
-        var missing = selected.Where(r => snapshot.Cut.Clips.All(c => c.ShotId != r.Id)).ToArray();
+        var visible = snapshot.Cut.Clips.SelectMany(c => c.Pictures()).Select(p => p.TakeId).ToHashSet();
+        var missing = selected.Where(r => !visible.Contains(r.SelectedTake!.Id) && snapshot.Cut.Clips.All(c => c.ShotId != r.Id)).ToArray();
         if (missing.Length > 0) yield return new(Cut, ReviewSeverity.Look, $"{Shots(missing.Select(r => r.Number))} {(missing.Length == 1 ? "has" : "have")} a selected take and {(missing.Length == 1 ? "is" : "are")} not in the cut.");
     }
 

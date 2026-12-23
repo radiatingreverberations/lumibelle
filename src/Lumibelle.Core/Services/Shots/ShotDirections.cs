@@ -125,6 +125,16 @@ public static class ShotDirections
         return context is not null && (EnvironmentIssue(document, shot) ?? liveEnvironmentIssue) is { } issue
             ? context with { ProposedStaging = null, Advanced = null, Environment = null, Limitations = [.. context.Limitations, issue] } : context;
     }
+    public static void ApplyStrategy(ShotDocument doc, DirectionStrategy strategy, IReadOnlyCollection<Guid> selected)
+    {
+        if (strategy.Id == Guid.Empty || doc.DirectionStrategies.Any(s => s.Id == strategy.Id) ||
+            selected.Any(id => !doc.Shots.Any(s => s.Id == id && s.SceneId == strategy.SceneId)))
+            throw new WorkspaceStoreException("Choose a fresh strategy ID and shots from its scene.");
+        doc.DirectionStrategies.Add(strategy);
+        foreach (var shot in doc.Shots.Where(s => selected.Contains(s.Id))) shot.DirectionStrategyId = strategy.Id;
+        foreach (var shot in doc.Shots.Where(s => selected.Contains(s.Id))) Review(shot,strategy,Neighbours(doc,shot));
+    }
+
     public static void ValidateStrategies(IEnumerable<DirectionStrategy> strategies)
     {
         var list = strategies.ToList();

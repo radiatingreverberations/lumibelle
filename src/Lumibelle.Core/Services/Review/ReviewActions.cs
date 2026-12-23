@@ -44,11 +44,43 @@ public sealed class ReviewActions(IProductionStore production, IShotStore shots,
 
     /// <summary>Save the captured input before queueing it. Repeating an identity always uses that input, even after a restart.</summary>
     public async Task<AiJobHeader> GenerateAsync(ProjectReviewSnapshot snapshot, ReviewStepProposal action, long expectedVersion, Guid requestId, CancellationToken ct)
+        => await SubmitAsync(snapshot.ProjectId, requestId, new { snapshot.ProjectId, action, expectedVersion }, async () =>
+        {
+            var step = ReviewActionValidation.Build(snapshot, action, "MCP");
+            AiJobSubmission submission;
+            if (step.Kind == ReviewStepKind.GenerateTakes)
+            {
+                var row = snapshot.Row(step.ShotId!.Value)!;
+                if (row.Setup?.Version != expectedVersion) throw new WorkspaceConflictException();
+                var setup = await RenderSetupAsync(snapshot.ProjectId, step, ct);
+                if (action.Seed is { } seed) setup = setup with { Seed = seed };
+                // All bound setups carry the shared prompt and references. Compare against the version the caller read.
+                var current = Setup(await production.LoadAsync(snapshot.ProjectId, ct), row.Id);
+                if (current.Version != expectedVersion) throw new WorkspaceConflictException();
+                submission = await renders.CaptureAsync(requestId, snapshot.ProjectId, setup, step.Takes, step.Resolution, step.Preset, ct);
+            }
+            else if (step.Kind == ReviewStepKind.EditImage)
+            {
+                var owner = snapshot.Assets.Assets.Single(a => a.Id == step.AssetId);
+                var image = owner.Images.Single(i => i.Id == step.ImageId);
+                if (snapshot.Assets.Revision != expectedVersion || (await assets.LoadAsync(snapshot.ProjectId, ct)).Revision != expectedVersion) throw new WorkspaceConflictException();
+                submission = await renders.CaptureEditAsync(requestId, owner.Id, new ReferenceEditRequest
+                {
+                    ProjectId = snapshot.ProjectId, SourceAssetId = owner.Id, SourceImageId = image.Id, Prompt = step.After!, AspectRatio = ImageAspectPolicy.FromImage1,
+                    Count = step.Takes, PendingReview = true, Resolution = step.Workflow == ImageWorkflow.MiniMaxH3Image ? 2048 : 1024,
+                    Look = LookPolicy.Capture(owner, image.LookId), Workflow = step.Workflow, H3Preset = step.Preset
+                }, [new(owner.Id, image.Id), .. step.ReferenceImages], ct);
+            }
+            else throw new WorkspaceStoreException("Choose video generation or an image edit.");
+            return submission;
+        }, ct);
+
+    public async Task<AiJobHeader> SubmitAsync(Guid project, Guid requestId, object intentData, Func<Task<AiJobSubmission>> capture, CancellationToken ct)
     {
         if (requestId == Guid.Empty) throw new WorkspaceStoreException("Give a nonempty request_id UUID and reuse it only for retries.");
-        var directory = await files.DirectoryAsync(snapshot.ProjectId, ct);
+        var directory = await files.DirectoryAsync(project, ct);
         var path = Path.Combine(directory, "mcp-requests", requestId.ToString("D") + ".json");
-        var intent = JsonSerializer.Serialize(new { snapshot.ProjectId, action, expectedVersion }, AtomicJsonFile.Options);
+        var intent = JsonSerializer.Serialize(intentData, AtomicJsonFile.Options);
         using var gate = await ProjectFiles.LockAsync(path, ct);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var saved = await AtomicJsonFile.ReadAsync<SavedRender>(path, ct);
@@ -64,31 +96,7 @@ public sealed class ReviewActions(IProductionStore production, IShotStore shots,
         }
         // An identity used in another project or by another producer must never be recaptured.
         if ((await jobStore.ReadAsync(ct)).Jobs.Any(j => j.Id == requestId)) throw new WorkspaceStoreException("This request_id already belongs to another request.");
-        var step = ReviewActionValidation.Build(snapshot, action, "MCP");
-        AiJobSubmission submission;
-        if (step.Kind == ReviewStepKind.GenerateTakes)
-        {
-            var row = snapshot.Row(step.ShotId!.Value)!;
-            if (row.Setup?.Version != expectedVersion) throw new WorkspaceConflictException();
-            var setup = await RenderSetupAsync(snapshot.ProjectId, step, ct);
-            // All bound setups carry the shared prompt and references. Compare against the version the caller read.
-            var current = Setup(await production.LoadAsync(snapshot.ProjectId, ct), row.Id);
-            if (current.Version != expectedVersion) throw new WorkspaceConflictException();
-            submission = await renders.CaptureAsync(requestId, snapshot.ProjectId, setup, step.Takes, step.Resolution, step.Preset, ct);
-        }
-        else if (step.Kind == ReviewStepKind.EditImage)
-        {
-            var owner = snapshot.Assets.Assets.Single(a => a.Id == step.AssetId);
-            var image = owner.Images.Single(i => i.Id == step.ImageId);
-            if (snapshot.Assets.Revision != expectedVersion || (await assets.LoadAsync(snapshot.ProjectId, ct)).Revision != expectedVersion) throw new WorkspaceConflictException();
-            submission = await renders.CaptureEditAsync(requestId, owner.Id, new ReferenceEditRequest
-            {
-                ProjectId = snapshot.ProjectId, SourceAssetId = owner.Id, SourceImageId = image.Id, Prompt = step.After!, AspectRatio = ImageAspectPolicy.FromImage1,
-                Count = step.Takes, PendingReview = true, Resolution = step.Workflow == ImageWorkflow.MiniMaxH3Image ? 2048 : 1024,
-                Look = LookPolicy.Capture(owner, image.LookId), Workflow = step.Workflow, H3Preset = step.Preset
-            }, [new(owner.Id, image.Id), .. step.ReferenceImages], ct);
-        }
-        else throw new WorkspaceStoreException("Choose video generation or an image edit.");
+        var submission = await capture();
         var receipt = new SavedRender(intent, submission);
         await AtomicJsonFile.WriteAsync(path, receipt, ct);
         var queued = await jobs.EnqueueAsync(submission, CancellationToken.None);
@@ -254,12 +262,14 @@ public sealed class ReviewActions(IProductionStore production, IShotStore shots,
             var shot = latest.Shots.FirstOrDefault(s => s.Id == clip.ShotId);
             if (shot is not null && Selected(shot) is { } take && take.Id != clip.TakeId)
             {
-                // The same clip in the timeline, now showing the selected take in full; a trim made for the old take would not fit the new one.
-                var replaced = CutClip.From(shot, take); replaced.Id = clip.Id; clips.Add(replaced); changed = true;
+                clips.Add(CutRefinements.Replace(clip, shot, take, latest));
+                changed = true;
             }
             else clips.Add(clip);
         }
-        foreach (var shot in latest.Shots.Where(s => addMissing && clips.All(c => c.ShotId != s.Id)))
+        var visible = clips.SelectMany(c => c.Pictures()).Select(p => p.TakeId).ToHashSet();
+        foreach (var shot in latest.Shots.Where(s => addMissing && clips.All(c => c.ShotId != s.Id) &&
+            (s.SelectedTakeId == null || !visible.Contains(s.SelectedTakeId.Value))))
         {
             if (Selected(shot) is not { } take) continue;
             var after = clips.FindLastIndex(c => order.TryGetValue(c.ShotId, out var position) && position < order[shot.Id]);

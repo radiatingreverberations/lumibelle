@@ -16,13 +16,13 @@ public sealed partial class ProductionMediaTools
     {
         if (subtitles.Mode != CutSubtitleMode.Off)
         {
-            segments = segments.Select(segment => segment with { Source = Path.GetFullPath(segment.Source) }).ToArray();
+            segments = segments.Select(segment => segment with { Source = Path.GetFullPath(segment.Source), Pictures = segment.Pictures.Select(p => p with { Source = Path.GetFullPath(p.Source) }).ToArray() }).ToArray();
             target = Path.GetFullPath(target);
             modelDirectory = Path.GetFullPath(modelDirectory);
         }
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
         var sources = new Dictionary<string, VideoFileInfo>(comparer);
-        foreach (var source in segments.Select(s => s.Source).Distinct(comparer))
+        foreach (var source in segments.SelectMany(s => s.Pictures.Select(p => p.Source).Append(s.Source)).Distinct(comparer))
             sources[source] = await VideoInfoAsync(source, settings, ct).ConfigureAwait(false);
         var plan = CutExportPlan.Create(segments, sources, target);
         var result = new CutSubtitleResult(0, null);

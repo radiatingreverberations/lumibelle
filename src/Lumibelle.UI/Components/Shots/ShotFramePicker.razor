@@ -1,3 +1,4 @@
+@inject IServiceProvider Services
 <section class="shot-frame-picker" aria-label="Pictures from shots">
     @if (AvailableShots.Count == 0) {
         <p class="field-hint">No saved takes yet. Frames from saved takes will appear here.</p>
@@ -24,13 +25,40 @@
             }
             <img @key="preview" src="@preview" alt="Frame @(_frame + 1) from @SourceShot?.Title" @onload="() => { if (PreviewUrl == preview) _loaded = true; }" @onerror="() => { if (PreviewUrl == preview) _failed = true; }" />
             <p class="field-hint">@Label(new(Guid.Empty, selected.Id, _frame, ""), Shots, Takes) · @((_frame / selected.Fps).ToString("0.###")) s</p>
+            <fieldset disabled="@(_working || Disabled)">
+                <legend>Continuity picture</legend>
+                <label>Preparation<select @bind="_mode" @bind:after="Invalidate">
+                    <option value="Original">Original</option><option value="Masked">Masked · neutral grey</option>
+                    <option value="Cleaned">Cleaned · local FLUX.2 edit</option>
+                </select></label>
+                <button type="button" disabled="@(!_loaded)" @onclick="OpenMask">Crop or paint area…</button>
+                @if (_mode == FrameMode.Cleaned)
+                {
+                    <label>Reconstruction<textarea @bind="_instructions" @bind:after="Invalidate"></textarea></label>
+                    <label>Seed<input type="text" inputmode="numeric" @bind="_seed" @bind:after="Invalidate" /></label>
+                    <label>Blend inside edge (pixels)<input type="number" min="0" max="32" @bind="_blend" @bind:after="Invalidate" /></label>
+                }
+                @if (_mode == FrameMode.Masked) { <p class="field-hint">The model sees the grey area as part of the picture.</p> }
+                @if (NeedsPreparation)
+                {
+                    <button type="button" disabled="@(!_loaded)" @onclick="Prepare">@(_mode == FrameMode.Cleaned ? "Run or reuse local edit" : "Preview picture")</button>
+                    @if (_prepared != null) { <img src="@_prepared" alt="Prepared continuity picture" /> }
+                }
+                @if (_problem != null) { <p role="alert">@_problem</p> }
+            </fieldset>
+            @if (_editing && _png != null)
+            {
+                <ImageRegionEditor FramePng="_png" ProjectId="ProjectId" Source="@(new AssetImageReference(selected.Id,_binding))"
+                    Initial="_area" EditArea="true" Aspect="16:9" SavedFrame="_saved" CropOnly="@(_mode == FrameMode.Original)"
+                    Label="Continuity picture" Applied="Painted" Cancelled="() => _editing = false" />
+            }
             @if (_failed) { <p role="alert">This frame is unavailable. Choose another take or frame.</p> }
             @if (Value is { } existing) {
                 <p class="field-hint">Replaces the attached shot frame, @Label(existing, Shots, Takes). Other references stay attached.</p>
             }
             else if (Attached.Count > 0) { <p class="field-hint">Adds another shot frame. @Attached.Count already attached.</p> }
             @if (PictureCount >= 9 && Value is null) { <p role="status">@PictureCount/9 pictures. Remove a picture before adding this frame.</p> }
-            <MudButton Variant="Variant.Outlined" Disabled="@(Disabled || !_loaded || _failed || PictureCount >= 9 && Value is null || IsCurrent)" OnClick="Pick">@(IsCurrent ? "Already attached" : Value is null ? "Add picture" : "Replace shot frame")</MudButton>
+            <MudButton Variant="Variant.Outlined" Disabled="@(Disabled || !_loaded || _failed || PictureCount >= 9 && Value is null || IsCurrent || _working || NeedsPreparation && _recipe == null)" OnClick="Pick">@(IsCurrent ? "Already attached" : Value is null ? "Add picture" : "Replace shot frame")</MudButton>
             <p class="field-hint">Uses one picture slot. The reference stays pinned to this take and frame.</p>
         }
     }
@@ -57,12 +85,64 @@
     private ShotTake? SourceTake => SourceTakes.FirstOrDefault(t => t.Id == _takeId);
     private string PreviewUrl => $"/media/projects/{ProjectId}/takes/{_takeId}/frames/{_frame}";
     // Replacing a frame may not duplicate another attached one either.
-    private bool IsCurrent => (Value is null ? Attached : Attached.Append(Value)).Any(f => f.TakeId == _takeId && f.Frame == _frame);
+    private bool IsCurrent => Attached.Any(f => f.Id != Value?.Id && f.TakeId == _takeId && f.Frame == _frame) ||
+        Value is { } v && v.TakeId == _takeId && v.Frame == _frame && v.Preparation == null && !NeedsPreparation;
+    private FrameMode _mode;
+    private Guid _binding = Guid.NewGuid();
+    private RegionalImageSelection? _area;
+    private FramePreparation? _recipe, _saved;
+    private long _seed = 1;
+    private ImageCropRegion? Crop => (_area?.Context ?? _saved?.Crop) is { } crop &&
+        (crop.Width < 1 || crop.Height < 1 || crop.X > 0 || crop.Y > 0) ? crop : null;
+    private byte[]? _png;
+    private string? _prepared, _problem;
+    private string _instructions = "Remove the person and reconstruct the empty background. Keep the lighting and framing.";
+    private int _blend = 3;
+    private bool _working, _editing;
+    private bool NeedsPreparation => _mode != FrameMode.Original || Crop != null;
+    private void Invalidate() { _recipe = null; _prepared = null; _problem = null; }
+    private void Painted(RegionalImageSelection? selection) { _area = selection; _saved = null; _editing = false; Invalidate(); }
+    private Task OpenMask() => LoadFrame(true);
+    private Task Prepare() => LoadFrame(false);
+    private async Task LoadFrame(bool paint)
+    {
+        if (_working || _takeId is not Guid take) return;
+        var url = PreviewUrl;
+        _working = true;
+        try
+        {
+            var service = Services.GetRequiredService<ContinuityFrames>();
+            var store = Services.GetRequiredService<IShotStore>();
+            var frame = new ShotContinuityFrame(_binding,take,_frame,"Preview");
+            var png = (await ProductionInputs.PreparedAsync(ProjectId,frame,store,default)).Bytes;
+            if (url != PreviewUrl) return;
+            _png = png;
+            if (paint) { _editing = true; return; }
+            var p = await service.RecipeAsync(_mode, Crop, _mode == FrameMode.Original ? [] : _area?.Strokes ?? _saved?.Strokes ?? [],
+                _mode == FrameMode.Cleaned ? _instructions : "", _blend, _seed, default);
+            var result = await store.PrepareFrameAsync(ProjectId,frame with { Preparation = p },png,default);
+            if (url != PreviewUrl) return;
+            _recipe = p with { ResultHash = result.Hash };
+            _prepared = "data:image/png;base64," + Convert.ToBase64String(result.Bytes);
+            _problem = null;
+        }
+        catch (Exception e) { _problem = e.Message; }
+        finally { _working = false; }
+    }
     private string ShotLabel(Shot s) => $"{Shots.ToList().FindIndex(x => x.Id == s.Id) + 1} · {s.Title}";
     protected override void OnParametersSet() {
         if (_initialized || AvailableShots.Count == 0) return;
         _initialized = true;
         if (Value is { } value && Takes.FirstOrDefault(t => t.Id == value.TakeId) is { } saved && AvailableShots.Any(s => s.Id == saved.ShotId)) {
+            _binding = value.Id;
+            if (value.Preparation is { } p)
+            {
+                _saved = p;
+                _mode = p.Mode;
+                _blend = p.EdgeBlend;
+                _seed = p.Recipe?.Seed ?? 1;
+                if (p.Instructions.Length > 0) _instructions = p.Instructions;
+            }
             _shotId = saved.ShotId; _takeId = saved.Id; _frame = value.Frame;
             _position = _frame == saved.FrameCount - 1 ? "last" : _frame == 0 ? "first" : "custom";
         } else {
@@ -81,11 +161,12 @@
     private void ChangePosition(ChangeEventArgs e) { if (e.Value?.ToString() is "last" or "first" or "custom") { _position = e.Value.ToString()!; PositionFrame(); } }
     private void PositionFrame() { _frame = _position == "last" ? Math.Max(0, (SourceTake?.FrameCount ?? 1) - 1) : _position == "first" ? 0 : Math.Clamp(_frame, 0, Math.Max(0, (SourceTake?.FrameCount ?? 1) - 1)); ResetPreview(); }
     private void Seek(ChangeEventArgs e) { if (int.TryParse(e.Value?.ToString(), out var frame)) { _frame = Math.Clamp(frame, 0, Math.Max(0, (SourceTake?.FrameCount ?? 1) - 1)); ResetPreview(); } }
-    private void ResetPreview() { if (_preview == PreviewUrl) return; _preview = PreviewUrl; _loaded = false; _failed = false; }
+    private void ResetPreview() { if (_preview == PreviewUrl) return; Invalidate(); _area = null; _saved = null; _png = null; _preview = PreviewUrl; _loaded = false; _failed = false; }
     private Task Pick() {
         if (Disabled || !_loaded || _failed || IsCurrent || PictureCount >= 9 && Value is null || SourceTake is not { } take || _frame < 0 || _frame >= take.FrameCount) return Task.CompletedTask;
         var frame = new ShotContinuityFrame(Value?.Id ?? Guid.NewGuid(), take.Id, _frame, "");
-        return Picked.InvokeAsync(frame with { Name = $"{SourceShot?.Title} · {Label(frame, Shots, Takes)}" });
+        if (NeedsPreparation && _recipe == null) return Task.CompletedTask;
+        return Picked.InvokeAsync(frame with { Preparation = _recipe, Name = $"{SourceShot?.Title} · {Label(frame, Shots, Takes)}" });
     }
     public static string Label(ShotContinuityFrame frame, IReadOnlyList<Shot> shots, IReadOnlyList<ShotTake> takes) {
         if (takes.FirstOrDefault(t => t.Id == frame.TakeId) is not { } take) return frame.Name;

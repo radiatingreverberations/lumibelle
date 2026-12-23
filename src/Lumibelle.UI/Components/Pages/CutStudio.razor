@@ -45,6 +45,10 @@ else
         <div class="cut-workspace-toolbar">
             <button type="button" class="lumi-button primary cut-add" @ref="_addButton" @onclick="OpenChooser">Choose takes…</button>
             <button type="button" disabled="@_refreshing" @onclick="RefreshTakes">Refresh takes</button>
+            @if (_doc.Clips.Count > 0)
+            {
+                <button type="button" disabled="@_refreshing" @onclick="OpenRefinements">Use refinements…</button>
+            }
             @if (_doc.Clips.Any(c => Issue(c) is not null)) { <span class="cut-source-issue">Some takes are unavailable. Restore them in <a href="/trash">Trash</a>, replace them, or remove their clips.</span> }
         </div>
         @if (Selected is { } selectedClip)
@@ -53,7 +57,7 @@ else
             var takeIndex = Array.FindIndex(takes, t => t.Id == selectedClip.TakeId);
             <div class="cut-take-switcher" aria-label="Selected clip take">
                 <strong title="@selectedClip.ShotTitle">@(_doc.Clips.IndexOf(selectedClip) + 1). @selectedClip.ShotTitle</strong>
-                <div class="cut-take-controls" title="Swap this clip in place. The new take uses its full frame range.">
+                <div class="cut-take-controls" title="Direct refinements keep trims and inserts. Other takes use their full range.">
                     <button type="button" class="lumi-button icon" aria-label="Previous take" title="Previous take" disabled="@(_swapping || takeIndex <= 0)" @onclick="() => CycleTake(-1)"><MudIcon Icon="@Icons.Material.Outlined.ChevronLeft" /></button>
                     <label>Take<select value="@selectedClip.TakeId" disabled="@_swapping" @onchange="ReplaceTake">
                         @if (takeIndex < 0) { <option value="@selectedClip.TakeId">@selectedClip.TakeLabel · unavailable</option> }
@@ -79,6 +83,32 @@ else
                     <button type="button" class="lumi-button danger" @onclick="() => Remove(clip.Id)">Remove clip</button>
                 </div>
                 <div class="cut-trim-summary">Keeping frames @(clip.StartFrame + 1)–@clip.EndFrameExclusive · @Time(clip.Duration)</div>
+                <details class="picture-inserts" @key="clip.Id">
+                    <summary>Picture inserts (@(clip.Inserts?.Count ?? 0))</summary>
+                    <p>Keep this clip’s sound. Frame numbers start at 1 in the original takes. Trimming hides inserts outside the trim.</p>
+                    @foreach (var p in clip.Inserts ?? [])
+                    {
+                        <div class="cut-actions">
+                            <span>@(_shots.Takes.FirstOrDefault(t => t.Id == p.TakeId)?.Snapshot.Shot.Title ?? "Unavailable") · @(p.StartFrame+1)–@p.EndFrameExclusive at @(p.Destination+1)</span>
+                            <button type="button" @onclick="() => EditInsert(p)">Edit</button>
+                            <button type="button" @onclick="() => Mutate(() => { clip.Inserts!.Remove(p); _editingInsert = null; })">Remove</button>
+                        </div>
+                    }
+                    <div class="cut-actions">
+                        <label>Picture source<select @bind="_insertTake">
+                            <option value="@Guid.Empty">Choose take…</option>
+                            @foreach (var t in _shots.Takes.Where(t => t.Fps == clip.Fps))
+                            {
+                                <option value="@t.Id">@t.Snapshot.Shot.Title · @Label(t) · @t.FrameCount frames</option>
+                            }
+                        </select></label>
+                        <label>First<input type="number" min="1" @bind="_insertStart" /></label>
+                        <label>Last<input type="number" min="1" @bind="_insertEnd" /></label>
+                        <label>Place at<input type="number" min="1" @bind="_destination" /></label>
+                        <button type="button" @onclick="() => SaveInsert(clip)">@(clip.Inserts?.Any(p => ReferenceEquals(p,_editingInsert)) == true ? "Update insert" : "Add insert")</button>
+                        @if (_editingInsert != null) { <button type="button" @onclick="() => _editingInsert = null">Cancel edit</button> }
+                    </div>
+                </details>
                 @if (_trimError is not null) { <p role="alert" class="cut-source-issue">@_trimError</p> }
             </section>
         }
@@ -87,6 +117,42 @@ else
     }
 }
 
+<InlineDialog @bind-Visible="_refineOpen" Options="DialogSizes.Medium" Title="Use refinements" CloseLabel="Close refinements"
+              CloseDisabled="_adding" Class="cut-refinements">
+    <DialogContent>
+        <p>Keep all trims and positions. Each change includes every use of that take, even in picture inserts. Check dialogue and action at the cuts after switching.</p>
+        @if (_links.Count == 0)
+        {
+            <p>No direct refinements or originals with matching frame count and rate are available.</p>
+        }
+        else
+        {
+            <div class="cut-export-shortcuts">
+                <button type="button" @onclick="() => ChooseLinks(false)" disabled="@_adding">Latest refinements</button>
+                <button type="button" @onclick="() => ChooseLinks(true)" disabled="@_adding">Source takes</button>
+            </div>
+            @foreach (var row in _links)
+            {
+                var source = row.Source.Id;
+                <label class="cut-choice">@row.Source.Snapshot.Shot.Title · @Label(row.Source)
+                    <select @bind="_targets[source]" disabled="@_adding">
+                        <option value="@source">Keep current</option>
+                        @if (row.Original is { } parent) { <option value="@parent.Id">Source · @Label(parent)</option> }
+                        @foreach (var take in row.Children)
+                        {
+                            <option value="@take.Id">@Label(take) · @(take.Refinement is { } r && RefinementPolicy.KeepsAudio(r.Mode) ? "Original audio" : "New audio")</option>
+                        }
+                    </select>
+                </label>
+            }
+        }
+        @if (_refineError != null) { <p role="alert">@_refineError</p> }
+    </DialogContent>
+    <DialogActions><DialogFooter>
+        <MudButton Disabled="@_adding" OnClick="() => _refineOpen = false">Cancel</MudButton>
+        <MudButton Disabled="@(LinkCount == 0 || _adding)" OnClick="ApplyRefinements" Color="Color.Primary" Variant="Variant.Filled">Switch takes (@LinkCount)</MudButton>
+    </DialogFooter></DialogActions>
+</InlineDialog>
 <InlineDialog Visible="_chooserOpen" VisibleChanged="ChooserVisibility" Options="DialogSizes.Medium" Class="cut-chooser" Title="Choose shots and takes" CloseLabel="Close choose shots and takes"
               CloseDisabled="_adding" Summary="ChooserSummary">
     <DialogContent>

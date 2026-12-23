@@ -107,3 +107,60 @@ test('replacing a take invalidates full-source review before new marks can be ma
     await page.getByRole('button', { name: 'End here', exact: true }).click();
     await expect.poll(async () => (await state(request, id)).clips[0].endFrameExclusive).toBe(2);
 });
+
+test('picture inserts use source frames while marks stay on the original soundtrack', async ({page,request}) => {
+    const { id, cut } = await setup(page,request);
+    const [base, source] = cut.clips;
+    const controls = page.locator('.picture-inserts');
+    await controls.locator('summary').click();
+    await controls.getByLabel('Picture source').selectOption(source.takeId);
+    await controls.getByLabel('First').fill('4');
+    await controls.getByLabel('Last').fill('9');
+    await controls.getByLabel('Place at').fill(String(base.startFrame + 1));
+    await controls.getByRole('button', { name: 'Add insert' }).click();
+    await expect.poll(async () => (await state(request,id)).clips[0].inserts?.[0]?.takeId).toBe(source.takeId);
+    await shown(page,3,base.id);
+    await expect(page.locator('.cut-player')).toHaveAttribute('data-frame-take-id',source.takeId);
+    await page.getByRole('button',{name:'Next frame',exact:true}).click();
+    await shown(page,4,base.id);
+    await page.getByRole('button',{name:'Start here',exact:true}).click();
+    await expect.poll(async () => (await state(request,id)).clips[0].startFrame).toBe(base.startFrame+1);
+    await controls.getByRole('button',{name:'Remove',exact:true}).click();
+    await expect.poll(async () => (await state(request,id)).clips[0].inserts?.length).toBe(0);
+    await shown(page,base.startFrame+1,base.id);
+});
+
+test('direct refinements keep clip and insert marks across autosave, reload and return to sources', async ({page,request}) => {
+    const {id, cut} = await setup(page, request);
+    const [base, source] = cut.clips;
+    base.startFrame = 4;
+    base.endFrameExclusive = 31;
+    base.inserts = [{takeId:source.takeId, startFrame:8, endFrameExclusive:12, destination:4}];
+    const initial = await request.post(`/fixtures/${id}/cut`, {data:cut.clips});
+    expect(initial.ok()).toBeTruthy();
+    await page.reload();
+    await shown(page, 8, base.id);
+    const refined = [];
+    for (const clip of cut.clips) {
+        const response = await request.post(`/fixtures/${id}/cut-refinement/${clip.takeId}`);
+        expect(response.ok(), await response.text()).toBeTruthy();
+        refined.push(await response.json());
+    }
+    const change = async (sources) => {
+        await page.getByRole('button', {name:'Use refinements…'}).click();
+        if (sources) await page.getByRole('button', {name:'Source takes',exact:true}).click();
+        await page.getByRole('button', {name:'Switch takes (2)'}).click();
+        await expect.poll(async () => (await state(request,id)).clips.map(c => c.takeId))
+            .toEqual(sources ? [base.takeId, source.takeId] : refined);
+        await shown(page,8,base.id);
+        await expect(page.locator('.cut-player')).toHaveAttribute('data-frame-take-id',sources ? source.takeId : refined[1]);
+    };
+    await change(false);
+    const updated = (await state(request,id)).clips[0];
+    expect([updated.startFrame, updated.endFrameExclusive]).toEqual([4,31]);
+    expect(updated.inserts).toEqual([{...base.inserts[0], end:8, takeId:refined[1]}]);
+    await page.reload();
+    await shown(page,8,base.id);
+    await change(true);
+    expect((await state(request,id)).clips).toEqual((await initial.json()).clips);
+});

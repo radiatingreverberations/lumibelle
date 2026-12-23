@@ -43,7 +43,7 @@ public static class PromptReferenceFreshness
         var fingerprint = Profile + ReferenceSetups.Hash(new {
             Pictures = resolved.Pictures.Select(p => p.Image is { } image
                 ? Image(image, guidance)
-                : p.Continuity is { } frame ? new { Continuity = new { frame.TakeId, frame.Frame } }
+                : p.Continuity is { } frame ? frame.Preparation == null ? new { Continuity = new { frame.TakeId, frame.Frame } } : (object)new { Continuity = new { frame.TakeId, frame.Frame, frame.Preparation } }
                 : Keyframe(p.Reel!, p.Keyframe!)).ToArray(),
             Videos = resolved.Videos.Select(v => new {
                 v.Number, Name = Text(v.Reel.Name), Description = Text(v.Reel.Description),

@@ -129,3 +129,47 @@ test('a source discarded during reference review cannot be applied', async ({ pa
   expect(await production()).toEqual(before);
   await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
 });
+
+test('crop a continuity frame, add a neutral mask and reopen the saved preparation', async ({ page, request }) => {
+  test.setTimeout(90000);
+  const { editor, open, attached } = await setup(page, request, 1152);
+  await open();
+  const picker = editor.locator('.shot-frame-picker');
+  const area = picker.getByRole('button', { name: /Crop or paint/ });
+  const preview = picker.getByRole('button', { name: 'Preview picture' });
+  const prepared = picker.getByAltText('Prepared continuity picture');
+  const selectRectangle = async name => {
+    const modal = page.getByRole('dialog', { name, exact: true });
+    await modal.getByText('Precise rectangle controls').click();
+    await modal.getByLabel('Left %').fill('10');
+    await modal.getByLabel('Top %').fill('10');
+    await modal.getByLabel('Width %').fill('65');
+    await modal.getByLabel('Height %').fill('65');
+    await modal.getByRole('button', { name: 'Apply rectangle to selected paint layer' }).click();
+    await modal.getByRole('button', { name: name === 'Crop frame' ? 'Apply crop' : 'Apply edit area' }).click();
+    await expect(modal).toBeHidden();
+  };
+  await area.click();
+  await selectRectangle('Crop frame');
+  await preview.click();
+  await expect(prepared).toBeVisible();
+  await picker.getByLabel('Preparation').selectOption('Masked');
+  await expect(prepared).toBeHidden();
+  await area.click();
+  await selectRectangle('Edit area');
+  await preview.click();
+  await expect(prepared).toBeVisible();
+  const url = await prepared.getAttribute('src');
+  await picker.getByRole('button', { name: 'Add picture', exact: true }).click();
+  await editor.getByRole('button', { name: 'Apply changes', exact: true }).click();
+  await expect(editor).toBeHidden();
+  const saved = (await attached()).continuityFrame;
+  expect(saved.preparation.resultHash).toHaveLength(64);
+  expect(saved.preparation.strokes).toHaveLength(1);
+  expect(saved.preparation.crop.width).toBeCloseTo(.65);
+  await open();
+  await editor.getByRole('button', { name: 'Picture 2: Change shot frame' }).click();
+  await expect(picker.getByLabel('Preparation')).toHaveValue('Masked');
+  await preview.click();
+  await expect(prepared).toHaveAttribute('src', url);
+});

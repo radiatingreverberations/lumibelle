@@ -39,6 +39,23 @@ public sealed partial class ShotTests : IDisposable
         var frames=await MockFrameArchive.WriteAsync(dir,snapshot.FrameCount,32,32,_ct);
         return await store.PublishTakeAsync(project,new(){ShotId=shot.Id,RunId=run,Candidate=number,Snapshot=snapshot,Width=32,Height=32,Frames=frames,Bytes=3+frames.DistinctBy(f=>f.FileName).Sum(f=>f.Bytes)},dir,_ct);
     }
+    [Fact]
+    public void LosslessArchiveSeparatesTheSingleStillFromAnimatedBatches()
+    {
+        var shot = Ready() with { Duration = 3 };
+        var snapshot = Snapshot(Guid.NewGuid(), shot);
+        Assert.Equal(73, snapshot.FrameCount);
+        var graph = JsonSerializer.SerializeToElement(ComfyH3Video.BuildWorkflow(snapshot, 42, "run", [])).GetProperty("prompt");
+        JsonElement Inputs(string node) => graph.GetProperty(node).GetProperty("inputs");
+        Assert.Equal("archive-body", Inputs("17").GetProperty("images")[0].GetString());
+        Assert.Equal(72, Inputs("archive-body").GetProperty("length").GetInt32());
+        Assert.Equal(72, Inputs("archive-last").GetProperty("batch_index").GetInt32());
+        Assert.Equal(1, Inputs("archive-last").GetProperty("length").GetInt32());
+        Assert.Equal("archive-last", Inputs("archive-still").GetProperty("images")[0].GetString());
+        Assert.True(Inputs("archive-still").GetProperty("lossless").GetBoolean());
+        Assert.Equal("11", Inputs("13").GetProperty("images")[0].GetString());
+    }
+
     [Theory]
     [InlineData(1,39)] [InlineData(1.63,56)] [InlineData(5,124)] [InlineData(10,243)] [InlineData(15,362)]
     public void DurationsSnapUpWithoutPreferredLength(double seconds,int frames)

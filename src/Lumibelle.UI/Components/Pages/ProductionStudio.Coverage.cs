@@ -10,6 +10,20 @@ public partial class ProductionStudio
 {
     [Inject] private ILogger<ProductionStudio> Logger { get; set; } = null!;
     private ScriptSourceSnapshot? _approved;
+    private async Task AcceptStrategy((DirectionStrategy Strategy, Guid[] Selected, long Revision) edit)
+    {
+        if (_approved == null || _doc.Revision != edit.Revision) throw new WorkspaceConflictException();
+        var doc = ShotCopy.Of(_doc);
+        var scene = Scenes.Single(s => s.Id == edit.Strategy.SceneId);
+        var strategy = edit.Strategy with { Id = Guid.NewGuid(), SourceId = _approved.Id,
+            SourceFingerprint = ShotDirections.Hash(_approved.Blocks.Skip(scene.Start).Take(scene.Count)) };
+        ShotDirections.ApplyStrategy(doc,strategy,edit.Selected);
+        var saved = await Store.SaveDirectedWorkspaceAsync(Id,doc.Shots,doc.SceneSetups,doc.DirectionStrategies,edit.Revision,
+            "Before editing scene strategy",_lifetime.Token);
+        _doc = saved;
+        Baseline(saved);
+        SyncCoverage();
+    }
     private List<DirectionStrategy> _strategyBaseline = [];
     private List<Shot> _baseline = []; private List<SceneReferenceSetup> _setupBaseline = [];
     private bool _coverageDirty, _planningOpen, _planning, _recoveryOpen;

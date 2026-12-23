@@ -348,10 +348,13 @@ public static class ProductionInputs
     }
     /// <summary>A continuity picture as submitted: the take frame, prepared like any reference image so its hash matches the video input.</summary>
     public static async Task<byte[]> ContinuityPngAsync(Guid project, ShotContinuityFrame frame, IShotStore shots, CancellationToken ct)
+        => (await PreparedAsync(project,frame,shots,ct)).Bytes;
+    public static async Task<PreparedPicture> PreparedAsync(Guid project, ShotContinuityFrame frame, IShotStore shots, CancellationToken ct)
     {
         await using var source = await shots.OpenAsync(project, frame.TakeId, ShotTrashKind.Take, frame.Frame, ct: ct)
             ?? throw new WorkspaceStoreException($"The take of the continuity picture “{frame.Name}” is in Trash or was deleted. Restore it, or remove the picture.");
-        return await ComfyReferenceImageEditor.PrepareSourcePngAsync(source.Content, null, ct);
+        var png = await ComfyReferenceImageEditor.PrepareSourcePngAsync(source.Content, null, ct);
+        return frame.Preparation == null ? new(png,false,0) : await shots.PrepareFrameAsync(project,frame,png,ct);
     }
     /// <summary>The frame a shot starts from, as the PNG the composer inspects; its identity is the take and the image hash.</summary>
     public static async Task<(CompositionInput Identity, byte[] Bytes)?> StartFrameAsync(Guid project, Shot shot, IShotStore shots, CancellationToken ct)

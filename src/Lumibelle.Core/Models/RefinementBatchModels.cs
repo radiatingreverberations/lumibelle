@@ -36,6 +36,8 @@ public sealed record RefinementBatch
 {
     public required Guid Id { get; init; }
     public required string Name { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RequestFingerprint { get; init; }
     public required Guid TabId { get; init; }
     public DateTimeOffset CreatedUtc { get; init; }
     public RefinementBatchState State { get; init; }
@@ -57,7 +59,10 @@ public sealed record RefinementBatches
 }
 
 // Reviewed per-item choices from the batch dialog; shared settings are already applied.
-public sealed record RefinementBatchRequest(Guid BatchId, string Name, bool StartNow, IReadOnlyList<RefinementBatchEntry> Items, bool UseRefinedFrames = false);
+public sealed record RefinementBatchRequest(Guid BatchId, string Name, bool StartNow, IReadOnlyList<RefinementBatchEntry> Items, bool UseRefinedFrames = false)
+{
+    public string? RequestFingerprint { get; init; }
+}
 public sealed record RefinementBatchEntry(RefinementSourceKind Kind, Guid SourceId, string Name, MotionReferenceOptions Options);
 
 public sealed record RefinementItemView(RefinementBatchItem Item, RefinementItemStage Stage, AiJobHeader? Job);

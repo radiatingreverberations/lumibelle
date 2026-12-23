@@ -118,16 +118,24 @@ public sealed class FileProjectStore : IProjectStore
             catch (WorkspaceStoreException exception) { throw new ValidationException(exception.Message, exception); }
         }
         cancellationToken.ThrowIfCancellationRequested();
+        if (request.VideoAspect is not ("16:9" or "9:16" or "1:1") || request.OperationId == Guid.Empty)
+            throw new ValidationException("Choose a supported aspect and a valid request ID.");
+        var fingerprint = request.OperationId is null ? null : Shots.ShotDirections.Hash(request);
         var project = new ProjectInfo
         {
             SchemaVersion = ProjectInfo.CurrentSchemaVersion,
-            Id = Guid.NewGuid(),
+            Id = request.OperationId ?? Guid.NewGuid(),
+            CreationFingerprint = fingerprint,
+            VideoAspect = request.VideoAspect,
             Name = request.Name.Trim(),
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
             CreatedUtc = _clock.GetUtcNow()
         };
 
-        var staging = Path.Combine(_root, $".creating-{project.Id:D}");
+        using var gate = await Story.ProjectFiles.LockAsync(ProjectDirectory(project.Id), cancellationToken);
+        if (request.OperationId is not null && await GetAsync(project.Id, cancellationToken) is { } existing)
+            return existing.CreationFingerprint == fingerprint ? existing : throw new ValidationException("This request ID belongs to a different project.");
+        var staging = Path.Combine(_root, $".creating-{project.Id:D}-{Guid.NewGuid():N}");
         try
         {
             Directory.CreateDirectory(staging);

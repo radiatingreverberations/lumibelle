@@ -52,6 +52,8 @@
         new("Facing", d => d.Staging.Facing, (d,v) => d.Staging.Facing=v),
         new("Eyelines", d => d.Staging.Eyelines, (d,v) => d.Staging.Eyelines=v),
         new("Movement", d => d.Staging.Movement, (d,v) => d.Staging.Movement=v),
+        new("Framing", d => d.Staging.Framing ?? "", (d,v) => d.Staging.Framing=v),
+        new("Camera movement", d => d.Staging.CameraMovement ?? "", (d,v) => d.Staging.CameraMovement=v),
         new("Camera behavior", d => d.Staging.Camera, (d,v) => d.Staging.Camera=v),
         new("Cut in", d => d.Editorial.CutIn, (d,v) => d.Editorial.CutIn=v),
         new("Cut out", d => d.Editorial.CutOut, (d,v) => d.Editorial.CutOut=v),

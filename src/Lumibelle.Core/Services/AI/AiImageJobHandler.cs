@@ -83,17 +83,18 @@ public sealed partial class AiImageJobHandler(IAssetStore assets, IComfyImageJob
                 if (staged is null)
                 {
                     using var http = Client(request.Settings.ComfyUrl);
+                    Func<AiBatchCandidate,string,object>? workflow = null;
                     if (!submitted)
                     {
                         await context.ReportAsync(new(new(GenerationPhase.Preparing, "Checking the captured models and image references…"), candidate.Number, total), true);
                         await ValidateInputsAsync(request, linked.Token);
-                        await adapter.ValidateAsync(request, linked.Token);
+                        workflow = await adapter.PrepareWorkflowAsync(request,http,linked.Token);
                     }
                     JsonElement? output = null;
                     var updates = submitted ? comfy.ObserveAsync(context, remoteOperation, http, ct: linked.Token)
                         : comfy.ExecuteAsync(context, remoteOperation, http, clientId => group is null
-                            ? adapter.Build(request, candidate, clientId)
-                            : ComfyMultiTakeWorkflow.Build(group, c => adapter.Build(request, c, c.Id.ToString("D")), clientId),
+                            ? workflow!(candidate, clientId)
+                            : ComfyMultiTakeWorkflow.Build(group, c => workflow!(c, c.Id.ToString("D")), clientId),
                             group is null ? adapter.Options(request) : ComfyMultiTakeWorkflow.Options(adapter.Options(request), group), linked.Token);
                     try
                     {

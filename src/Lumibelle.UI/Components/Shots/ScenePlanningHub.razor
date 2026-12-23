@@ -16,10 +16,27 @@
         @if (Current is { } selected) {
             <details class="scene-hub-section" open><summary>Script excerpt</summary><pre class="shot-source">@Excerpt</pre></details>
             <section class="scene-hub-section"><h2>Accepted direction</h2>
+                @if (_edit?.SceneId == selected.Id)
+                {
+                    <SceneDirectionStrategyEditor @bind-Value="_edit" Expanded="true" Disabled="_saving" />
+                    <p>Apply this version to the checked shots. Earlier versions and footage stay available.</p>
+                    @foreach (var target in Document.Shots.Where(s => s.SceneId == selected.Id))
+                    {
+                        <label class="scene-target"><input type="checkbox" checked="@_targets.Contains(target.Id)" @onchange="e => Toggle(target.Id,e.Value is true)" /> @target.Title</label>
+                    }
+                    <button type="button" class="lumi-button primary" disabled="@_saving" @onclick="SaveStrategy">Save version</button>
+                    <button type="button" disabled="@_saving" @onclick="() => _edit = null">Cancel</button>
+                    @if (_saveError != null) { <p role="alert">@_saveError</p> }
+                }
+                else
+                {
+                    <button type="button" disabled="@Busy" @onclick="() => Revise(new() { SceneId = selected.Id })">New strategy</button>
+                }
                 @foreach (var strategy in Document.DirectionStrategies.Where(s => s.SceneId == selected.Id).Reverse()) {
                     var shots = Document.Shots.Where(s => s.DirectionStrategyId == strategy.Id).ToArray();
                     <details class="scene-strategy-history"><summary><span>@(string.IsNullOrWhiteSpace(strategy.Approach) ? "Scene strategy" : strategy.Approach)</span><small>@shots.Length @(shots.Length == 1 ? "shot" : "shots")</small></summary>
                         <p class="field-hint">Source @strategy.SourceId</p>
+                        <button type="button" disabled="@(Busy || _edit?.SceneId == selected.Id)" @onclick="() => Revise(strategy)">Revise strategy</button>
                         <SceneDirectionStrategyEditor Value="strategy" ReadOnly="true" Expanded="true" />
                         @foreach (var shot in shots.Where(s => s.DraftingEnvironment is not null).DistinctBy(s => s.DraftingEnvironment!.Snapshot.Id)) {
                             <DraftingEnvironmentReview Value="shot.DraftingEnvironment" ReadOnly="true" Issue="@EnvironmentIssue(shot)" />
@@ -31,7 +48,21 @@
             </section>
             <section class="scene-hub-section"><h2>Shots</h2>
                 @foreach (var shot in Document.Shots.Where(s => s.SceneId == selected.Id)) {
-                    <a class="scene-shot-link" href="@ProjectLink(ProjectId, $"/shots?shotId={shot.Id}")">@(Document.Shots.IndexOf(shot) + 1). @shot.Title <small>@shot.Duration?.ToString("0.###") s</small></a>
+                    var take = Document.Takes.FirstOrDefault(t => t.Id == shot.SelectedTakeId);
+                    <div class="coverage-row">
+                        <a class="scene-shot-link" href="@ProjectLink(ProjectId, $"/shots?shotId={shot.Id}")">@(Document.Shots.IndexOf(shot) + 1). @shot.Title <small>@shot.Duration?.ToString("0.###") s</small></a>
+                        @if (take != null)
+                        {
+                            <div class="bookends"><img loading="lazy" src="@($"/media/projects/{ProjectId}/takes/{take.Id}/frames/0")" alt="Opening frame" />
+                            <img loading="lazy" src="@($"/media/projects/{ProjectId}/takes/{take.Id}/frames/{take.FrameCount-1}")" alt="Closing frame" /></div>
+                            <details><summary>Selected take prompt</summary><pre class="shot-source">@take.Snapshot.Prompt</pre></details>
+                            @foreach (var frame in take.Snapshot.Shot.ShotFrames) { <small>@frame.Name · @(frame.Preparation?.Mode ?? FrameMode.Original)</small> }
+                        }
+                        @if (shot.Direction is { } d)
+                        {
+                            <small>@string.Join(" · ", new[] { d.Staging.Framing, d.Staging.CameraMovement, d.Intent.Attention, d.Intent.Purpose }.Where(x => !string.IsNullOrWhiteSpace(x)))</small>
+                        }
+                    </div>
                 }
                 @if (!Document.Shots.Any(s => s.SceneId == selected.Id)) { <p>No shots yet. Draft coverage for this scene, then review it before adding shots.</p> }
             </section>
@@ -63,6 +94,28 @@
     </ChildContent></StudioPane></Right>
 </StudioWorkspace>
 @code {
+    [Parameter] public EventCallback<(DirectionStrategy Strategy, Guid[] Selected, long Revision)> StrategySaved { get; set; }
+    private DirectionStrategy? _edit;
+    private HashSet<Guid> _targets = [];
+    private long _editRevision;
+    private bool _saving;
+    private string? _saveError;
+    private void Toggle(Guid id, bool selected) { if (selected) _targets.Add(id); else _targets.Remove(id); }
+    private void Revise(DirectionStrategy strategy)
+    {
+        _edit = ShotCopy.Of(strategy);
+        _targets = Document.Shots.Where(s => s.DirectionStrategyId == strategy.Id).Select(s => s.Id).ToHashSet();
+        _editRevision = Document.Revision;
+        _saveError = null;
+    }
+    private async Task SaveStrategy()
+    {
+        if (_edit == null || _saving) return;
+        _saving = true;
+        try { await StrategySaved.InvokeAsync((_edit,_targets.ToArray(),_editRevision)); _edit = null; }
+        catch (Exception ex) { _saveError = ex.Message; }
+        finally { _saving = false; }
+    }
     [Parameter] public Guid ProjectId { get; set; }
     [Parameter] public IReadOnlyList<ScriptSection> Scenes { get; set; } = [];
     [Parameter] public ShotDocument Document { get; set; } = new();

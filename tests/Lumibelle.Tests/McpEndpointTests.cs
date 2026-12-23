@@ -279,11 +279,13 @@ public sealed partial class McpEndpointTests : IAsyncLifetime
     {
         public System.Collections.Concurrent.ConcurrentDictionary<Guid, AiJobState> States { get; } = new();
         public List<(Guid Shot, int Takes)> Captured { get; } = [];
+        public List<long?> Seeds { get; } = [];
         public Task<AiJobSubmission> CaptureEditAsync(Guid id, Guid assetId, ReferenceEditRequest request, IReadOnlyList<AssetImageReference> references, CancellationToken ct) =>
             Task.FromResult(AiJobSubmission.Create(id, AiJobKind.ImageEdit, AiBackend.ComfyUI, new(request.ProjectId, AssetId: assetId), "Project", "Image", Guid.NewGuid(), new { request.Count }));
         public Task<AiJobSubmission> CaptureAsync(Guid id, Guid projectId, ProductionComposition setup, int takes, VideoResolution? resolution, string? preset, CancellationToken ct)
         {
             Captured.Add((setup.ShotId, takes));
+            Seeds.Add(setup.Seed);
             return Task.FromResult(AiJobSubmission.Create(id, AiJobKind.Video, AiBackend.ComfyUI, new(projectId, ShotId: setup.ShotId), "Project", "Shot", Guid.NewGuid(), new { takes }));
         }
         public Task EnqueueAsync(AiJobSubmission request, CancellationToken ct) { States[request.Id] = AiJobState.Waiting; return Task.CompletedTask; }

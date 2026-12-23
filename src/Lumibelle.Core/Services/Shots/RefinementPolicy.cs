@@ -6,6 +6,17 @@ namespace lumibelle.Services.Shots;
 public static class RefinementPolicy
 {
     public const string Profile = "h3-refinement-stock-v1";
+    public const string Sampler = "res_multistep", Scheduler = "simple";
+    public static bool KeepsAudio(TakeRefinementMode? mode) => mode == TakeRefinementMode.Refine;
+    public static string? SourceIssue(ShotTake take)
+    {
+        if (H3Presets.UnavailableIssue(take.Snapshot) is { } issue) return issue;
+        if (take.RefinementPackage is null) return TakeDisplay.NoLatents;
+        if (H3AcceleratedCheckpoints.Baked(take.Snapshot)) return H3AcceleratedCheckpoints.RefinementIssue;
+        if (take.RetainedSource is null && take.CopyRequest is null && take.AiJobId is null)
+            return "This take's captured request is unavailable.";
+        return null;
+    }
     public static IReadOnlyList<RefinementSize> Sizes(int width, int height)
     {
         if (width < 32 || height < 32 || width % 32 != 0 || height % 32 != 0)

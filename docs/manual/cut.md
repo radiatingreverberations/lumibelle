@@ -6,7 +6,17 @@ Open **Cut** in a project to assemble saved takes into one sequence. Cut editing
 
 Use **Choose takes…** to assemble saved takes. Existing clips default to replacement in place; new shots are inserted in shot order without rearranging your existing clips. Choose **Add another clip** explicitly to repeat a shot.
 
-For quick alternatives, select a timeline clip and use the **Take** dropdown or previous/next take buttons above the viewer. Swapping keeps its position and resets the trim to the replacement's full range; Undo restores the previous take and trim. Shot-level production selections remain intact.
+For quick alternatives, select a timeline clip and use the **Take** dropdown or previous/next take buttons above the viewer. A direct refinement or its source keeps the trim when both have the same number of frames and frame rate. Other swaps use the full replacement and require removing picture inserts first. Undo restores the previous take and trim. Shot-level production selections remain intact.
+
+## Use refinements
+
+Choose **Use refinements…** after rendering. Review the proposed take for each source and choose **Keep current** for anything you want to leave alone. **Latest refinements** chooses the newest matching child of each exact take. A higher resolution alternative from a different performance will not qualify. **Switch takes** changes every use of the chosen takes together, including repeats and picture inserts. One Undo reverses the operation.
+
+After reopening the project, **Source takes** offers each available direct original. The changes preserve the current edit, including any new trims you made. No clips stretch or move. A matching frame count does not guarantee matching action. Check the first and last words, pauses and any sound cues near an edit. Video refinement and latent Rework generate new sound. Latent Refine keeps the existing sound.
+
+## Picture inserts
+
+Select the clip that supplies the sound. Open **Picture inserts**, choose a picture source, enter the first and last source frames and choose **Place at**. All three are one-based frame numbers. The destination is measured from the beginning of the untrimmed soundtrack take. The insert keeps its source length. It must fit the take, use the same frame rate and avoid other inserts. A trim can hide an insert without deleting it. **Edit** and **Remove** work on individual inserts. Subtitles continue to follow the underlying sound.
 
 ## Timeline
 

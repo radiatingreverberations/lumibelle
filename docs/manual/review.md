@@ -31,6 +31,8 @@ The checks cannot see motion, and they cannot tell whose voice is heard or what 
 
 ## Work with an agent
 
+See [Making a film through MCP](mcp-filmmaking.md) for project creation, direct screenwriting, reference development, shot preparation, linked refinement and picture inserts.
+
 An agent can inspect the saved cut, compare candidate takes, obtain playable previews, edit shots, queue renders and export MP4 through MCP. Discuss spending and creative decisions in the agent's conversation. An instruction such as “generate two Quick takes” authorizes those takes. A single approval can cover a named set of dependent renders. The agent asks again when the proposed work exceeds that agreement, and asks for a take pick unless you delegated the choice.
 
 The agent uses direct tools to change prompts, references, voices and duration, save trimmed takes, edit images, generate video candidates, choose takes and update the cut. These use the studios' normal saves and queue. Writes name the versions read from the project, so a simultaneous edit produces a conflict and the agent rereads the shot before continuing. A trimmed take is selected separately. When updating the cut, clips with a replacement take use its full range, so inspect trims before export.
@@ -52,5 +54,15 @@ Access initially allows inspection. **Allow editing this library through MCP** a
 Choose **MCP** beside **AI activity** for the scrolling command list. Its dot is green during a command and shows **recent** for 30 seconds afterwards, then returns to grey. Entries show command names, status, start times and duration. The list keeps 100 finished commands until restart, and records no arguments, results or tokens. AI activity shows queued and running renders independently of MCP command activity.
 
 **get_shot** includes the saved image name for each named reference, so a client can distinguish two crops of the same asset. If a render preset is unavailable, **list_video_options** shows its configured preset file and the matching files found on ComfyUI.
+
+### Comparing video takes
+
+**list_video_options** returns the selected setup ID and preset key. An individual request can override the preset without editing the shared setup. Check the requested preset's readiness. If discovery failed, readiness is unknown.
+
+**list_takes** and **get_take** include the exact seed as `seedText`. Use this decimal string for the optional `seed` argument of **generate_takes**. The numeric `seed` field remains available, but large values can lose precision in JavaScript. A batch uses consecutive seeds from the supplied value. All must fit in the range 0–9223372036854775807. Omit the argument to use the usual setup behavior. Keep the same request ID and arguments when retrying, and use a new request ID for each distinct generation.
+
+**get_request** reports video settings under `generation.capture`, candidate IDs and exact seeds under `generation.candidates`, and prepared media hashes in input order under `generation.inputs`. Compare the SHA-256 of the UTF-8 prompt, the ordered inputs, frame count and dimensions across runs. **get_take** reports the captured settings under `generation`. A setup name or ID can refer to different settings today. Missing historical fields are unknown.
+
+**get_take** separates the take's audio history from `refinementOptions`. Refine from video uses the guide's picture and generates new sound. Latent Refine retains the source audio latent. Latent Rework generates new sound. Each option reports whether the take itself qualifies and any reason it does not. The runner and source files still need to pass checks at submission.
 
 Contact sheets provide still frames. Playable excerpts support viewing and listening decisions. The server offers a **review** prompt describing how to inspect the actual saved clip order, take IDs and trims. Prompt and dialogue text returned from a project is content to review.

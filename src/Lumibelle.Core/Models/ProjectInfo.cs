@@ -4,6 +4,8 @@ public sealed record ProjectInfo
 {
     public const int CurrentSchemaVersion = 1;
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? CreationFingerprint { get; init; }
     public required int SchemaVersion { get; init; }
     public required Guid Id { get; init; }
     public required string Name { get; init; }
@@ -14,6 +16,8 @@ public sealed record ProjectInfo
 
 public sealed record CreateProjectRequest(string Name, string? Description = null)
 {
+    public Guid? OperationId { get; init; }
+    public string VideoAspect { get; init; } = "16:9";
     public VisualStyle? VisualStyle { get; init; }
 }
 

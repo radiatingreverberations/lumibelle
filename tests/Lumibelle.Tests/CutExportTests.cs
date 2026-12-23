@@ -1,4 +1,5 @@
 using lumibelle.Models;
+using Lumibelle.Testing;
 using lumibelle.Services;
 using lumibelle.Services.AI;
 using lumibelle.Services.Shots;
@@ -58,6 +59,51 @@ public sealed partial class ShotTests
     }
     private static string[] LunaExportFiles(ApplicationPaths paths) => Directory.Exists(paths.Temporary)
         ? Directory.GetFiles(paths.Temporary, "*.mp4", SearchOption.AllDirectories) : [];
+
+    [Fact]
+    public async Task RefinedExportReusesTheEditWithoutChangingItsRevisionOrInputs()
+    {
+        var f = await CreateLunaExportFixture();
+        await using var exporter = f.Exporter;
+        var source = (await f.Shots.LoadAsync(f.ProjectId, _ct)).Takes[0];
+        var run = Guid.NewGuid();
+        var stage = Path.Combine(await f.Shots.RunDirectoryAsync(f.ProjectId, run, _ct), "refinement");
+        Directory.CreateDirectory(stage);
+        await File.WriteAllBytesAsync(Path.Combine(stage, "video.mp4"), [4,5,6], _ct);
+        var media = new ReferenceVideoMedia(Guid.NewGuid(), new string('A',64), 100, source.Width, source.Height,
+            source.FrameCount, source.Fps, source.FrameCount/source.Fps, true);
+        var child = source with { Id = Guid.NewGuid(), RunId = run, Frames = await MockFrameArchive.WriteAsync(stage, source.FrameCount, 32, 32, _ct),
+            Snapshot = source.Snapshot with { MotionReference = new(source.Id, Guid.NewGuid(), media, source.FrameCount, 24, "Test", "Keep timing.") } };
+        await f.Shots.PublishTakeAsync(f.ProjectId, child, stage, _ct);
+        Assert.False(CutRefinements.Matches(source, child with { Fps = 25 }));
+        Assert.False(CutRefinements.Matches(source, child with { ShotId = Guid.NewGuid() }));
+        Assert.False(CutRefinements.Matches(source, child with { Snapshot = child.Snapshot with { FrameCount = source.FrameCount - 1 } }));
+        Assert.False(CutRefinements.Matches(source, child with { Snapshot = source.Snapshot }));
+        var clips = f.Cut.Clips;
+        clips[1].Inserts = [new(source.Id, 0, 1, 2)];
+        var saved = await f.Cuts.SaveAsync(f.ProjectId, clips, f.Cut.Revision, _ct);
+        await exporter.ExportAsync(f.ProjectId, saved.Revision, new CutExportRange(0, 1) {
+            Refinements = [new(source.Id, child.Id)] }, _ct);
+        Assert.All(f.Media.CapturedInputs, bytes => Assert.Equal(new byte[] {4,5,6}, bytes));
+        var last = f.Media.Segments[1];
+        Assert.Equal((2,4), (last.StartFrame, last.EndFrameExclusive));
+        Assert.Equal((0,1), (last.Pictures[0].Start, last.Pictures[0].End));
+        Assert.All(last.Pictures, p => Assert.Equal(last.Source, p.Source));
+        var after = await f.Cuts.LoadAsync(f.ProjectId, _ct);
+        Assert.Equal(saved.Revision, after.Revision);
+        Assert.Equal(source.Id, after.Clips[1].Inserts![0].TakeId);
+        Assert.All(after.Clips, clip => Assert.Equal(source.Id, clip.TakeId));
+        await exporter.PreviewAsync(f.ProjectId, saved.Revision, new(1,1), [new(1, child.Id)], _ct);
+        var preview = Assert.Single(f.Media.Segments);
+        Assert.Equal((2,4), (preview.StartFrame, preview.EndFrameExclusive));
+        Assert.NotEqual(preview.Source, preview.Pictures[0].Source);
+        await exporter.PreviewAsync(f.ProjectId, saved.Revision, new(1,1) { Refinements = [new(source.Id, child.Id)] },
+            [new(1, child.Id, StartFrame: 1)], _ct);
+        var adjusted = Assert.Single(f.Media.Segments);
+        Assert.Equal((1,4), (adjusted.StartFrame, adjusted.EndFrameExclusive));
+        Assert.Equal((0,1), (adjusted.Pictures[1].Start, adjusted.Pictures[1].End));
+        Assert.All(adjusted.Pictures, p => Assert.Equal(adjusted.Source, p.Source));
+    }
 
     [Fact]
     public async Task OmissionPreviewKeepsOriginalNeighbourPositionsAndNeverSavesTheCut()

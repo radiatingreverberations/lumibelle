@@ -29,6 +29,10 @@ public sealed record DirectionStaging
     public string Facing { get; set; } = "";
     public string Eyelines { get; set; } = "";
     public string Movement { get; set; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Framing { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CameraMovement { get; set; }
     public string Camera { get; set; } = "";
 }
 public sealed record DirectionEditorial

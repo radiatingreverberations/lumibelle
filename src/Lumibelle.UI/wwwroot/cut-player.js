@@ -1,11 +1,12 @@
 import { key as positionKey, read as readPosition, write as writePosition } from './workspace-position.js';
-import { duration, totalTime, locate, atTime, timeOf, preservePosition, markFrame } from './cut-time.js';
+import { duration, totalTime, locate, atTime, timeOf, preservePosition, markFrame, pictureAt } from './cut-time.js';
 import { attach as attachTimeline } from './cut-timeline.js';
 export { locate } from './cut-time.js';
 
 // Timing, preloads and transient archive previews stay in the browser.
 export function attach(root, dotnet, project) {
-    const videos = [...root.querySelectorAll('video')], controllers = new Map(), prepared = new Map();
+    const picture = root.querySelector('.cut-picture');
+    const videos = [...root.querySelectorAll('video')].filter(v => v !== picture), controllers = new Map(), prepared = new Map();
     const still = root.querySelector('.cut-paused-frame'), position = root.querySelector('[data-position]');
     const message = root.querySelector('[data-message]'), error = root.querySelector('[data-error]');
     const buffering = root.querySelector('.cut-buffering'), play = root.querySelector('[data-action=play]');
@@ -82,6 +83,7 @@ export function attach(root, dotnet, project) {
         } else {
             cancelFrame();
         }
+        if (picture) { picture.hidden = true; picture.pause(); }
         videos.forEach(v => { v.pause(); v.hidden = true; });
         if (missing.includes(c.takeId)) { buffering.hidden = true; error.textContent = 'This take is unavailable. Restore it, replace it, or remove the clip.'; error.hidden = false; return; }
         buffering.hidden = false; buffering.textContent = 'Loading lossless frame…'; error.hidden = true;
@@ -90,14 +92,15 @@ export function attach(root, dotnet, project) {
             const token = frameEpoch; const target = pendingFrame;
             const controller = new AbortController(); frameAbort = controller; let url;
             try {
-                const r = await fetch(`/media/projects/${project}/takes/${target.c.takeId}/frames/${target.frame}`, { signal: controller.signal });
+                const visible = pictureAt(target.c, target.frame);
+                const r = await fetch(`/media/projects/${project}/takes/${visible.takeId}/frames/${visible.frame}`, { signal: controller.signal });
                 if (!r.ok) throw new Error('Frame unavailable');
                 url = URL.createObjectURL(await r.blob());
                 const image = new Image(); image.src = url; await image.decode();
                 if (disposed || token !== frameEpoch || desired) { URL.revokeObjectURL(url); return; }
                 if (frameUrl) URL.revokeObjectURL(frameUrl); frameUrl = url;
                 still.src = url; still.alt = `Lossless frame ${target.frame + 1} · ${target.c.shotTitle}`; still.hidden = false;
-                root.dataset.frameIndex = target.frame; root.dataset.frameTakeId = target.c.takeId; root.dataset.clipId = target.c.id; buffering.hidden = true;
+                root.dataset.frameIndex = visible.frame; root.dataset.frameTakeId = visible.takeId; root.dataset.clipId = target.c.id; buffering.hidden = true;
                 shownFrame = { clipId: target.c.id, takeId: target.c.takeId, frame: target.frame }; root.dataset.frameReady = 'true'; trimControls();
                 message.textContent = finished ? 'End of cut' : `${target.trim ? 'Trim preview · ' : ''}${target.c.shotTitle} · frame ${target.frame + 1} / ${target.c.frameCount}`;
             } catch {
@@ -215,12 +218,38 @@ export function attach(root, dotnet, project) {
         trim: (c, v) => dotnet.invokeMethodAsync('TrimClip', c.id, c.startFrame, c.endFrameExclusive, v),
         order: (id, beforeId, v) => dotnet.invokeMethodAsync('ReorderClip', id, beforeId, v)
     });
+    // The soundtrack take is always the clock. Preseek the next insert while it is hidden.
+    function syncPicture(clip, seconds) {
+        if (!picture) return;
+        const frame = Math.floor(seconds * clip.fps + 1e-6);
+        const next = clip.inserts?.filter(p => p.destination < clip.endFrameExclusive && frame < p.destination + p.endFrameExclusive - p.startFrame)
+            .sort((a, b) => a.destination - b.destination)[0];
+        if (!next) { picture.hidden = true; picture.pause(); return; }
+        const start = next.destination / clip.fps;
+        const at = next.startFrame / clip.fps + Math.max(0, seconds - start);
+        if (picture.dataset.takeId !== next.takeId) {
+            picture.muted = true;
+            picture.dataset.takeId = next.takeId;
+            picture.src = `/media/projects/${project}/takes/${next.takeId}`;
+            picture.load();
+        }
+        if (picture.readyState >= 1 && !picture.seeking && Math.abs(picture.currentTime - at) > .5 / clip.fps)
+            picture.currentTime = at;
+        picture.hidden = frame < next.destination;
+        if (picture.hidden || active.paused) picture.pause();
+        else if (picture.paused && !picture.ended) picture.play().catch(e => {
+            if (e.name !== 'AbortError' && desired && !picture.hidden) fail('Picture insert playback failed.');
+        });
+    }
+    if (picture) on(picture, 'error', () => { if (!disposed && desired) fail('Restore the missing picture insert or remove it.'); });
     const tick = () => {
         if (disposed) return;
         if (desired && !transitioning && active.readyState >= 1 && clips[index]) {
             time = before(index) + Math.max(0, Math.min(duration(clips[index]), active.currentTime - clips[index].startFrame / clips[index].fps));
+            syncPicture(clips[index], active.currentTime);
             showPosition(true); if (active.currentTime >= clips[index].endFrameExclusive / clips[index].fps) advance();
         }
+        if ((!desired || transitioning) && picture && !picture.hidden) { picture.pause(); picture.hidden = true; }
         tickId = requestAnimationFrame(tick);
     };
     videos.forEach(v => {
@@ -280,6 +309,7 @@ export function attach(root, dotnet, project) {
         dispose() {
             savePosition(); clearInterval(positionTimer); disposed = true; epoch++; desired = false; events.abort(); timeline.dispose(); cancelAnimationFrame(tickId); cancelFrame();
             if (frameUrl) URL.revokeObjectURL(frameUrl);
+            if (picture) { picture.pause(); picture.removeAttribute('src'); picture.load(); }
             controllers.forEach(c => c.abort()); videos.forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); }); controllers.clear(); prepared.clear();
         }
     };
