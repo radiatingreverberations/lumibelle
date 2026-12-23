@@ -166,29 +166,18 @@ public sealed class CoverageTools(ReviewQueries queries, IScriptStore scripts, I
         var s = await queries.SnapshotAsync(project,ct);
         if (s.Shots.Revision != expected_revision) throw new WorkspaceConflictException();
         var row = ReviewQueries.Shot(s,shot);
-        if (setup == null && s.RenderSetup == null && s.Setups.Count == 0 && row.Setup == null && expected_version == 0)
-        {
-            // Bootstrap an empty library with the same default as the Shots studio.
-            var initialized = await production.InitializeAsync(s.ProjectId,ct);
-            expected_version = initialized.Compositions.Single(x => x.ShotId == row.Id).Version;
-            s = await queries.SnapshotAsync(project,ct);
-            if (s.Shots.Revision != expected_revision) throw new WorkspaceConflictException();
-            row = ReviewQueries.Shot(s,shot);
-        }
-        var preset = (setup == null ? s.RenderSetup : s.Setups.SingleOrDefault(p => p.Id == setup && !p.Archived))
-            ?? throw new WorkspaceStoreException("Choose a generation setup.");
-        var existing = s.Production.Compositions.FirstOrDefault(x => x.ShotId == row.Id && x.GenerationSetupId == preset.Id && !x.Archived);
+        var preset = setup == null ? s.RenderSetup : s.Setups.SingleOrDefault(p => p.Id == setup && !p.Archived);
+        if (preset == null && (setup != null || s.Setups.Count != 0 || row.Setup != null || expected_version != 0))
+            throw new WorkspaceStoreException("Choose a generation setup.");
+        var existing = s.Production.Compositions.FirstOrDefault(x => x.ShotId == row.Id && x.GenerationSetupId == preset?.Id && !x.Archived);
         if ((existing?.Version ?? 0) != expected_version) throw new WorkspaceConflictException();
         var c = existing?.Copy() ?? new ProductionComposition { ShotId = row.Id, Shot = ProductionPolicy.CoverageCopy(row.Coverage) };
-        if (existing == null && row.Setup != null)
-        {
-            preset.Apply(c);
-            var bound = await production.SaveAsync(s.ProjectId,c,0,ct);
-            c = bound.Compositions.Single(x => x.Id == c.Id).Copy();
-        }
+        // A new setup shares the shot's existing prompt and references. Inherit them
+        // in memory so invalid inputs leave the binding available for a version-zero retry.
+        if (existing == null) s.Production.ShotContent.SingleOrDefault(x => x.ShotId == row.Id)?.Apply(c);
         ProductionPolicy.CopyCoverage(row.Coverage,c.Shot);
         c.SourceFingerprint = ProductionPolicy.SourceFingerprint(row.Coverage);
-        preset.Apply(c);
+        preset?.Apply(c);
         if (pictures != null) c.Shot.Images = pictures.Select(p =>
         {
             var owner = s.Assets.Assets.SingleOrDefault(a => a.Id == p.AssetId);
@@ -232,9 +221,8 @@ public sealed class CoverageTools(ReviewQueries queries, IScriptStore scripts, I
             c.Prompt = PromptComposer.Parse(raw,new(s.ProjectId,c.Id,c.Version,"",c.SourceFingerprint,c.Shot,"",[],[],[],[],"","","",
                 new(AiBackend.Codex,"mcp-author","Direct MCP authorship"))).Prompt;
         }
-        var doc = await production.SaveAsync(s.ProjectId,c,c.Version,ct);
+        var doc = await production.SavePreparedAsync(s.ProjectId,c,s.Production.Revision,expected_revision,reviewed,ct);
         var saved = doc.Compositions.Single(x => x.Id == c.Id);
-        if (reviewed) saved = (await production.AcceptAsync(s.ProjectId,c.Id,saved.Version,ct:ct)).Compositions.Single(x => x.Id == c.Id);
         return Text(new { saved.Id, saved.Version, saved.Prompt, warning = ProductionPolicy.PromptWarning(saved.Prompt,saved.Shot) });
     });
 }

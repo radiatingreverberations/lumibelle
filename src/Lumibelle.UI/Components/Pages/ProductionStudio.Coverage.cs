@@ -12,14 +12,18 @@ public partial class ProductionStudio
     private ScriptSourceSnapshot? _approved;
     private async Task AcceptStrategy((DirectionStrategy Strategy, Guid[] Selected, long Revision) edit)
     {
-        if (_approved == null || _doc.Revision != edit.Revision) throw new WorkspaceConflictException();
-        var doc = ShotCopy.Of(_doc);
+        var project = Id;
+        var current = _doc;
+        if (_approved == null || current.ProjectId != project || current.Revision != edit.Revision) throw new WorkspaceConflictException();
+        var doc = ShotCopy.Of(current);
         var scene = Scenes.Single(s => s.Id == edit.Strategy.SceneId);
         var strategy = edit.Strategy with { Id = Guid.NewGuid(), SourceId = _approved.Id,
             SourceFingerprint = ShotDirections.Hash(_approved.Blocks.Skip(scene.Start).Take(scene.Count)) };
         ShotDirections.ApplyStrategy(doc,strategy,edit.Selected);
-        var saved = await Store.SaveDirectedWorkspaceAsync(Id,doc.Shots,doc.SceneSetups,doc.DirectionStrategies,edit.Revision,
+        var saved = await Store.SaveDirectedWorkspaceAsync(project,doc.Shots,doc.SceneSetups,doc.DirectionStrategies,edit.Revision,
             "Before editing scene strategy",_lifetime.Token);
+        // Navigation can reuse the studio and even return to the same project with a new document.
+        if (_disposed || Id != project || !ReferenceEquals(current, _doc) || current.Revision != edit.Revision) return;
         _doc = saved;
         Baseline(saved);
         SyncCoverage();

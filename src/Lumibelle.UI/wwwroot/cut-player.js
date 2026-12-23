@@ -5,8 +5,8 @@ export { locate } from './cut-time.js';
 
 // Timing, preloads and transient archive previews stay in the browser.
 export function attach(root, dotnet, project) {
-    const picture = root.querySelector('.cut-picture');
-    const videos = [...root.querySelectorAll('video')].filter(v => v !== picture), controllers = new Map(), prepared = new Map();
+    const pictures = [...root.querySelectorAll('.cut-picture')];
+    const videos = [...root.querySelectorAll('video:not(.cut-picture)')], controllers = new Map(), prepared = new Map();
     const still = root.querySelector('.cut-paused-frame'), position = root.querySelector('[data-position]');
     const message = root.querySelector('[data-message]'), error = root.querySelector('[data-error]');
     const buffering = root.querySelector('.cut-buffering'), play = root.querySelector('[data-action=play]');
@@ -83,7 +83,7 @@ export function attach(root, dotnet, project) {
         } else {
             cancelFrame();
         }
-        if (picture) { picture.hidden = true; picture.pause(); }
+        resetPictures();
         videos.forEach(v => { v.pause(); v.hidden = true; });
         if (missing.includes(c.takeId)) { buffering.hidden = true; error.textContent = 'This take is unavailable. Restore it, replace it, or remove the clip.'; error.hidden = false; return; }
         buffering.hidden = false; buffering.textContent = 'Loading lossless frame…'; error.hidden = true;
@@ -114,7 +114,7 @@ export function attach(root, dotnet, project) {
     }
     function pause(exact = true) {
         if (desired && !transitioning && clips[index]) time = Math.min(before(index) + duration(clips[index]), before(index) + Math.max(0, active.currentTime - clips[index].startFrame / clips[index].fps));
-        desired = false; epoch++; transitioning = false; videos.forEach(v => v.pause()); status(); showPosition(false);
+        desired = false; epoch++; transitioning = false; resetPictures(); videos.forEach(v => v.pause()); status(); showPosition(false);
         if (exact && clips.length && !previewing && !sourcePreview) { const p = atTime(clips, time); showFrame(clips.find(c => c.id === p.clipId), p.frame); }
     }
     function seek(seconds) {
@@ -166,22 +166,28 @@ export function attach(root, dotnet, project) {
         names.forEach(n => v.addEventListener(n, check)); v.addEventListener('error', failed); signal.addEventListener('abort', aborted);
         timer = setTimeout(failed, 30000); if (signal.aborted) aborted(); else if (v.error) failed(); else check();
     });
+    const decoded = v => !v.error && !v.seeking && v.readyState >= 2;
+    const waitForFrame = (v, signal) => wait(v, ['seeked', 'loadeddata', 'canplay'], () => decoded(v), signal);
+    async function cue(v, take, at, signal) {
+        v.pause(); v.muted = true;
+        v.src = `/media/projects/${project}/takes/${take}`; v.load();
+        await wait(v, ['loadedmetadata'], () => v.readyState >= 1, signal);
+        if (signal.aborted) return false;
+        v.currentTime = at;
+        await waitForFrame(v, signal);
+        return true;
+    }
     const prepare = (v, i, offset = 0) => {
         const old = prepared.get(v); if (old?.index === i && old.offset === offset) return old.promise;
         controllers.get(v)?.abort(); const controller = new AbortController(); controllers.set(v, controller);
-        v.pause(); v.muted = true; const clip = clips[i];
-        const promise = (async () => {
-            v.src = `/media/projects/${project}/takes/${clip.takeId}`; v.load();
-            await wait(v, ['loadedmetadata'], () => v.readyState >= 1, controller.signal);
-            v.currentTime = Math.min((clip.endFrameExclusive - .5) / clip.fps, clip.startFrame / clip.fps + offset);
-            await wait(v, ['seeked', 'loadeddata', 'canplay'], () => !v.seeking && v.readyState >= 2, controller.signal); return true;
-        })().catch(e => { if (e.name === 'AbortError') return false; throw e; });
+        const clip = clips[i], at = Math.min((clip.endFrameExclusive - .5) / clip.fps, clip.startFrame / clip.fps + offset);
+        const promise = cue(v, clip.takeId, at, controller.signal).catch(e => { if (e.name === 'AbortError') return false; throw e; });
         promise.catch(() => {}); prepared.set(v, { index: i, offset, promise }); return promise;
     };
     const preload = () => { if (index + 1 < clips.length && !disposed) prepare(videos.find(v => v !== active), index + 1).catch(() => {}); };
-    const fail = text => { desired = false; transitioning = false; videos.forEach(v => v.pause()); buffering.hidden = true; error.textContent = text; error.hidden = false; status(); };
+    const fail = text => { desired = false; transitioning = false; resetPictures(); videos.forEach(v => v.pause()); buffering.hidden = true; error.textContent = text; error.hidden = false; status(); };
     async function activate(i, offset = 0) {
-        const token = ++epoch; cancelFrame(); previewing = false;
+        const token = ++epoch; cancelFrame(); resetPictures(); previewing = false;
         transitioning = true; finished = false; error.hidden = true; buffering.textContent = 'Buffering…'; buffering.hidden = false;
         videos.forEach(v => v.pause()); const next = videos.find(v => v !== active);
         try {
@@ -190,7 +196,13 @@ export function attach(root, dotnet, project) {
             active = next; index = i; active.hidden = false; active.removeAttribute('aria-hidden'); active.volume = volume; active.muted = muted;
             time = before(i) + offset; buffering.hidden = true; transitioning = false; failedTarget = null;
             root.dataset.clipId = clips[i].id; message.textContent = `${i + 1} / ${clips.length} · ${clips[i].shotTitle}`;
-            if (desired) await active.play(); if (disposed || token !== epoch) return;
+            const clip = clips[i];
+            const first = Math.floor(active.currentTime * clip.fps + 1e-6);
+            remaining = (clip.inserts ?? []).filter(p => p.destination < clip.endFrameExclusive &&
+                first < p.destination + p.endFrameExclusive - p.startFrame).sort((a, b) => a.destination - b.destination);
+            stagePicture(clip, first);
+            if (desired && syncPicture(clip, active.currentTime)) await active.play();
+            if (disposed || token !== epoch) return;
             preload(); status(); showPosition(true);
         } catch (e) {
             if (!disposed && token === epoch) { failedTarget = { index: i, offset }; fail(e.name === 'NotAllowedError' ? 'Press Resume to allow playback with sound.' : `Clip ${i + 1}: ${e.message}`); }
@@ -218,38 +230,87 @@ export function attach(root, dotnet, project) {
         trim: (c, v) => dotnet.invokeMethodAsync('TrimClip', c.id, c.startFrame, c.endFrameExclusive, v),
         order: (id, beforeId, v) => dotnet.invokeMethodAsync('ReorderClip', id, beforeId, v)
     });
-    // The soundtrack take is always the clock. Preseek the next insert while it is hidden.
-    function syncPicture(clip, seconds) {
-        if (!picture) return;
-        const frame = Math.floor(seconds * clip.fps + 1e-6);
-        const next = clip.inserts?.filter(p => p.destination < clip.endFrameExclusive && frame < p.destination + p.endFrameExclusive - p.startFrame)
-            .sort((a, b) => a.destination - b.destination)[0];
-        if (!next) { picture.hidden = true; picture.pause(); return; }
-        const start = next.destination / clip.fps;
-        const at = next.startFrame / clip.fps + Math.max(0, seconds - start);
-        if (picture.dataset.takeId !== next.takeId) {
-            picture.muted = true;
-            picture.dataset.takeId = next.takeId;
-            picture.src = `/media/projects/${project}/takes/${next.takeId}`;
-            picture.load();
-        }
-        if (picture.readyState >= 1 && !picture.seeking && Math.abs(picture.currentTime - at) > .5 / clip.fps)
-            picture.currentTime = at;
-        picture.hidden = frame < next.destination;
-        if (picture.hidden || active.paused) picture.pause();
-        else if (picture.paused && !picture.ended) picture.play().catch(e => {
-            if (e.name !== 'AbortError' && desired && !picture.hidden) fail('Picture insert playback failed.');
-        });
+    // Keep the next insert on a separate decoder, even when two inserts touch.
+    let remaining = [], staged = null, showing = null;
+    function resetPictures() {
+        staged?.controller.abort();
+        staged = showing = null; remaining = [];
+        pictures.forEach(v => { v.pause(); v.hidden = true; });
     }
-    if (picture) on(picture, 'error', () => { if (!disposed && desired) fail('Restore the missing picture insert or remove it.'); });
+    function stagePicture(clip, first) {
+        const insert = remaining.shift();
+        if (!insert) return;
+        const video = pictures.find(v => v !== showing?.video);
+        const start = Math.max(first, insert.destination);
+        const at = (insert.startFrame + start - insert.destination) / clip.fps;
+        const controller = new AbortController();
+        video.dataset.takeId = insert.takeId;
+        const ready = cue(video, insert.takeId, at, controller.signal);
+        ready.catch(() => {}); // Report preload failures when playback reaches this insert.
+        staged = { insert, video, controller, start, at, ready };
+    }
+    function showPicture(clip) {
+        if (showing) { showing.video.pause(); showing.video.hidden = true; }
+        showing = staged; staged = null;
+        const current = showing;
+        current.video.hidden = false;
+        current.video.play().catch(e => {
+            if (showing === current && e.name !== 'AbortError') fail('Picture insert playback failed.');
+        });
+        stagePicture(clip, clip.startFrame);
+    }
+    async function bufferPicture(clip, next) {
+        const token = epoch, signal = next.controller.signal;
+        transitioning = true; buffering.hidden = false;
+        active.pause(); showing?.video.pause();
+        if (!showing) active.hidden = true;
+        // A late animation tick must not skip the first frames of a short insert.
+        active.currentTime = next.start / clip.fps;
+        time = before(index) + (next.start - clip.startFrame) / clip.fps;
+        showPosition(true);
+        try {
+            await Promise.all([next.ready, waitForFrame(active, signal)]);
+            if (!decoded(next.video)) await waitForFrame(next.video, signal);
+            if (disposed || token !== epoch || staged !== next || !desired) return;
+            if (Math.abs(next.video.currentTime - next.at) > .5 / clip.fps) throw new Error('Picture frame unavailable.');
+            showPicture(clip);
+            active.hidden = false; transitioning = false; buffering.hidden = true;
+            await active.play();
+        } catch (e) {
+            if (!disposed && token === epoch && desired)
+                fail(e.name === 'NotAllowedError' ? 'Press Play to allow playback with sound.' : 'Restore the missing picture insert or remove it.');
+        }
+    }
+    function syncPicture(clip, seconds) {
+        const frame = Math.floor(seconds * clip.fps + 1e-6);
+        if (staged && frame >= staged.start) {
+            if (frame > staged.start || !decoded(staged.video) || Math.abs(staged.video.currentTime - staged.at) > .5 / clip.fps) {
+                void bufferPicture(clip, staged);
+                return false;
+            }
+            showPicture(clip);
+            return true;
+        }
+        if (showing) {
+            const { insert, video } = showing;
+            const at = seconds + (insert.startFrame - insert.destination) / clip.fps;
+            if (frame >= insert.destination + insert.endFrameExclusive - insert.startFrame) {
+                video.pause(); video.hidden = true; showing = null;
+            } else if (decoded(video) && Math.abs(video.currentTime - at) > .5 / clip.fps) video.currentTime = at;
+        }
+        return true;
+    }
+    pictures.forEach(v => on(v, 'error', () => {
+        if (showing?.video === v && desired) fail('Restore the missing picture insert or remove it.');
+    }));
     const tick = () => {
         if (disposed) return;
         if (desired && !transitioning && active.readyState >= 1 && clips[index]) {
             time = before(index) + Math.max(0, Math.min(duration(clips[index]), active.currentTime - clips[index].startFrame / clips[index].fps));
-            syncPicture(clips[index], active.currentTime);
-            showPosition(true); if (active.currentTime >= clips[index].endFrameExclusive / clips[index].fps) advance();
+            if (syncPicture(clips[index], active.currentTime)) {
+                showPosition(true); if (active.currentTime >= clips[index].endFrameExclusive / clips[index].fps) advance();
+            }
         }
-        if ((!desired || transitioning) && picture && !picture.hidden) { picture.pause(); picture.hidden = true; }
         tickId = requestAnimationFrame(tick);
     };
     videos.forEach(v => {
@@ -309,7 +370,8 @@ export function attach(root, dotnet, project) {
         dispose() {
             savePosition(); clearInterval(positionTimer); disposed = true; epoch++; desired = false; events.abort(); timeline.dispose(); cancelAnimationFrame(tickId); cancelFrame();
             if (frameUrl) URL.revokeObjectURL(frameUrl);
-            if (picture) { picture.pause(); picture.removeAttribute('src'); picture.load(); }
+            resetPictures();
+            pictures.forEach(v => { v.removeAttribute('src'); v.load(); });
             controllers.forEach(c => c.abort()); videos.forEach(v => { v.pause(); v.removeAttribute('src'); v.load(); }); controllers.clear(); prepared.clear();
         }
     };

@@ -130,6 +130,47 @@ test('picture inserts use source frames while marks stay on the original soundtr
     await shown(page,base.startFrame+1,base.id);
 });
 
+test('adjacent picture inserts hold the soundtrack until the next source is decoded and cued', async ({ page, request }) => {
+    const { id, shots, cut } = await setup(page, request);
+    const [base, source] = cut.clips;
+    const second = shots.takes[1].id;
+    base.inserts = [
+        { takeId: source.takeId, startFrame: 3, endFrameExclusive: 15, destination: 0 },
+        { takeId: second, startFrame: 7, endFrameExclusive: 24, destination: 12 }
+    ];
+    const saved = await request.post(`/fixtures/${id}/cut`, { data: [base] });
+    expect(saved.ok(), await saved.text()).toBeTruthy();
+    await page.reload();
+    await shown(page, 3, base.id);
+    const player = page.locator('.cut-player');
+    await player.evaluate((root, fps) => {
+        root.pictureStarts = [];
+        root.addEventListener('play', ({ target }) => {
+            if (!target.matches('.cut-picture')) return;
+            root.pictureStarts.push({
+                take: target.dataset.takeId, frame: Math.round(target.currentTime * fps),
+                ready: !target.hidden && !target.seeking && target.readyState >= 2, muted: target.muted
+            });
+        }, true);
+    }, base.fps);
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    await page.route('**/takes/' + second, async route => { await gate; await route.continue(); });
+    try {
+        await page.getByRole('button', { name: 'Play from beginning', exact: true }).click();
+        const soundtrack = player.locator('video:not(.cut-picture):not([hidden])');
+        await expect.poll(() => soundtrack.evaluate((v, fps) => v.paused ? Math.round(v.currentTime * fps) : -1, base.fps)).toBe(12);
+        await expect(player.locator('.cut-buffering')).toBeVisible();
+        await expect(player.locator('.cut-picture:not([hidden])')).toHaveAttribute('data-take-id', source.takeId);
+        expect(await soundtrack.evaluate(v => v.paused && !v.muted)).toBe(true);
+    } finally { release(); }
+    await expect(player.getByText('End of cut', { exact: true })).toBeVisible();
+    expect(await player.evaluate(root => root.pictureStarts)).toEqual([
+        { take: source.takeId, frame: 3, ready: true, muted: true },
+        { take: second, frame: 7, ready: true, muted: true }
+    ]);
+});
+
 test('direct refinements keep clip and insert marks across autosave, reload and return to sources', async ({page,request}) => {
     const {id, cut} = await setup(page, request);
     const [base, source] = cut.clips;

@@ -13,6 +13,7 @@ public interface IProductionStore
     Task<ProductionDocument> LoadAsync(Guid project, CancellationToken ct = default);
     Task<ProductionDocument> InitializeAsync(Guid project, CancellationToken ct = default);
     Task<ProductionDocument> SaveAsync(Guid project, ProductionComposition composition, long expectedVersion, CancellationToken ct = default);
+    Task<ProductionDocument> SavePreparedAsync(Guid project, ProductionComposition composition, long productionRevision, long shotsRevision, bool reviewed, CancellationToken ct = default);
     Task<ProductionDocument> ApplyResultAsync(Guid project, Guid job, bool automatic, CancellationToken ct = default, bool acceptChangedInputs = false);
     Task<ProductionDocument> RecoverResponseAsync(Guid project, Guid job, long expectedVersion, CancellationToken ct = default);
     Task<ProductionDocument> AcceptAsync(Guid project, Guid composition, long expectedVersion, Guid? job = null, TextModelReference? model = null, CancellationToken ct = default);
@@ -95,7 +96,16 @@ public sealed partial class FileProductionStore(ProjectFiles files, IShotStore s
         if (changed) await Publish(dir, d, ct);
         return d;
     }
-    public async Task<ProductionDocument> SaveAsync(Guid project, ProductionComposition composition, long expectedVersion, CancellationToken ct = default)
+    public Task<ProductionDocument> SaveAsync(Guid project, ProductionComposition composition, long expectedVersion, CancellationToken ct = default)
+        => SaveCoreAsync(project, composition, expectedVersion, null, ct);
+
+    // A prepared binding already includes the shared content from the caller's snapshot.
+    // Check that snapshot under the project lock and publish binding, edits and review together.
+    public Task<ProductionDocument> SavePreparedAsync(Guid project, ProductionComposition composition, long productionRevision, long shotsRevision, bool reviewed, CancellationToken ct = default)
+        => SaveCoreAsync(project, composition, composition.Version, (productionRevision, shotsRevision, reviewed), ct);
+
+    private async Task<ProductionDocument> SaveCoreAsync(Guid project, ProductionComposition composition, long expectedVersion,
+        (long Production, long Shots, bool Reviewed)? preparation, CancellationToken ct)
     {
         var c = composition.Copy();
         if (c.OutputOverrides is { } output && (output.TakeCount is < 1 or > 4 ||
@@ -113,26 +123,49 @@ public sealed partial class FileProductionStore(ProjectFiles files, IShotStore s
         var dir = await files.DirectoryAsync(project, ct); using var gate = await ProjectFiles.LockAsync(dir, ct);
         var d = await Read(dir, project, ct); var old = d.Compositions.SingleOrDefault(x => x.Id == c.Id);
         if ((old?.Version ?? 0) != expectedVersion) throw new WorkspaceConflictException();
-        if (!(await CoverageAsync(project, ct)).Any(s => s.Id == c.ShotId)) throw new WorkspaceStoreException("The source shot was removed. Restore it before editing this composition.");
+        ShotDocument? source = null;
+        if (preparation is { } snapshot)
+        {
+            if (d.Revision != snapshot.Production) throw new WorkspaceConflictException();
+            source = await shots.LoadAsync(project, ct);
+            if (source.Revision != snapshot.Shots) throw new WorkspaceConflictException();
+        }
+        if (!(source?.Shots ?? await CoverageAsync(project, ct)).Any(s => s.Id == c.ShotId)) throw new WorkspaceStoreException("The source shot was removed. Restore it before editing this composition.");
         if (old is not null && old.ShotId != c.ShotId) throw new WorkspaceStoreException("A composition cannot be moved to another shot.");
         if (c.Archived && (await jobs.ReadAsync(ct)).Jobs.Any(j => j.Target.ProjectId == project && j.Target.CompositionId == c.Id && (j.State is AiJobState.Waiting or AiJobState.Running || j.RemoteUnconfirmed)))
             throw new WorkspaceStoreException("Wait for this composition's active requests, or cancel them before archiving.");
-        if (old is null && d.ShotContent.FirstOrDefault(s => s.ShotId == c.ShotId) is { } shared) shared.Apply(c);
-        else { c.History = old is null ? [] : ShotCopy.Of(old.History); c.AcceptedRevisionId = old?.AcceptedRevisionId; c.AppliedJobId = old?.AppliedJobId; }
+        var shared = d.ShotContent.FirstOrDefault(s => s.ShotId == c.ShotId);
+        if (old is null && shared != null && preparation == null) shared.Apply(c);
+        else
+        {
+            c.History = ShotCopy.Of(old?.History ?? shared?.History ?? []);
+            c.AcceptedRevisionId = old?.AcceptedRevisionId ?? shared?.AcceptedRevisionId;
+            c.AppliedJobId = old?.AppliedJobId ?? shared?.AppliedJobId;
+        }
         if (generationSetups is not null && c.GenerationSetupId is { } presetId) {
             var library = await generationSetups.LoadAsync(ct);
             var preset = library.Setups.SingleOrDefault(s => s.Id == presetId)
                 ?? throw new WorkspaceStoreException("Global generation setup not found.");
-            if (preset.Version != c.GenerationSetupVersion) throw new WorkspaceConflictException();
+            if (preset.Version != c.GenerationSetupVersion || preparation != null && preset.Archived) throw new WorkspaceConflictException();
             // A shot stores its execution adapter; edits to generation choices update
             // the shared preset, excluding output overrides. Captured jobs and takes are never rewritten.
             var generation = GenerationSettings.ForPreset(c, preset.Settings);
             if (preset.Name != c.Name || !FileGenerationSetupStore.SameSettings(preset.Settings, generation)) {
+                if (preparation != null) throw new WorkspaceConflictException();
                 library = await generationSetups.SaveAsync(preset with { Name = c.Name, Settings = generation }, preset.Version, ct);
                 library.Setups.Single(s => s.Id == presetId).Apply(c);
             }
         }
         c.Version = expectedVersion + 1; c.Shot.SelectedTakeId = null;
+        if (preparation is { Reviewed: true }) await ReviewPromptAsync(project, c, source!, null, null, ct);
+        if (preparation != null && c.GenerationSetupId == null && generationSetups != null)
+        {
+            // First shot in an empty library. Import its default only after validation.
+            if ((await generationSetups.LoadAsync(ct)).Setups.Count != 0) throw new WorkspaceConflictException();
+            var library = await generationSetups.ImportAsync(new() { ProjectId = project, Compositions = [c] }, ct);
+            var imported = library.Imports.Single(i => i.ProjectId == project && i.CompositionId == c.Id);
+            library.Setups.Single(s => s.Id == imported.SetupId).Apply(c);
+        }
         if (old is null) d.Compositions.Add(c); else d.Compositions[d.Compositions.IndexOf(old)] = c;
         await Publish(dir, d, ct, c); return d;
     }
@@ -182,8 +215,14 @@ public sealed partial class FileProductionStore(ProjectFiles files, IShotStore s
         var d = await Read(dir, project, ct); var c = d.Compositions.SingleOrDefault(c => c.Id == composition) ?? throw new WorkspaceStoreException("Composition not found.");
         if (job is not null && c.Accepted is { } prior && prior.JobId == job && prior.Prompt == c.Prompt) return d;
         if (c.Version != expectedVersion) throw new WorkspaceConflictException();
+        await ReviewPromptAsync(project, c, await shots.LoadAsync(project, ct), job, model, ct);
+        await Publish(dir, d, ct, c); return d;
+    }
+
+    private async Task ReviewPromptAsync(Guid project, ProductionComposition c, ShotDocument source, Guid? job, TextModelReference? model, CancellationToken ct)
+    {
         if (c.Archived) throw new WorkspaceStoreException("Restore this composition before accepting its prompt.");
-        var source = await shots.LoadAsync(project, ct); var s = source.Shots.SingleOrDefault(s => s.Id == c.ShotId) ?? throw new WorkspaceStoreException("Source shot unavailable.");
+        var s = source.Shots.SingleOrDefault(s => s.Id == c.ShotId) ?? throw new WorkspaceStoreException("Source shot unavailable.");
         c.SourceFingerprint = ProductionPolicy.SourceFingerprint(s);
         var info = await projects.GetAsync(project, ct) ?? throw new WorkspaceStoreException("Project not found.");
         var library = await assets.LoadAsync(project, ct); var effective = ShotVideoDefaults.Capture(c.Shot, info);
@@ -212,7 +251,6 @@ public sealed partial class FileProductionStore(ProjectFiles files, IShotStore s
             ReferenceFingerprint = PromptReferenceFreshness.Fingerprint(effective, ShotReferences.Resolve(effective, library, source))
         };
         c.History.Add(revision); c.AcceptedRevisionId = revision.Id; c.ReviewJobId = null; c.Version++;
-        await Publish(dir, d, ct, c); return d;
     }
     public async Task<ProductionDocument> ApplyResultAsync(Guid project, Guid job, bool automatic, CancellationToken ct = default, bool acceptChangedInputs = false)
     {

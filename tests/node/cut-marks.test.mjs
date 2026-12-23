@@ -63,9 +63,11 @@ class Element {
 async function fixture(t, { clips = [clip(), clip('b')], selected = 'a', fetchFrame, invoke } = {}) {
     const elements = new Map(), videos = [new Element(), new Element()], calls = [], requests = [], frames = [];
     const get = selector => { if (!elements.has(selector)) elements.set(selector, new Element()); return elements.get(selector); };
-    const element = new Element(); element.querySelector = get; element.querySelectorAll = () => videos;
+    const pictures = [new Element(), new Element()];
+    const element = new Element(); element.querySelector = get;
+    element.querySelectorAll = selector => selector === '.cut-picture' ? pictures : videos;
     let player, version = 7, unavailable = [], previewSelection = 0, callbacks;
-    const f = { element, videos, calls, requests, frames, get, button: name => get(`[data-action=${name}]`),
+    const f = { element, videos, pictures, calls, requests, frames, get, button: name => get(`[data-action=${name}]`),
         async click(name) { await this.button(name).emit('click'); },
         async source(frame) { const input = this.button('source-frame'); input.value = String(frame + 1); await input.emit('input'); },
         async shown(frame, id) { await until(() => element.dataset.frameReady === 'true' && Number(element.dataset.frameIndex) === frame && (!id || element.dataset.clipId === id)); },
@@ -112,6 +114,24 @@ async function fixture(t, { clips = [clip(), clip('b')], selected = 'a', fetchFr
     return f;
 }
 
+test('seeking away while an insert is buffering cancels its pending playback', async t => {
+    const insert = { takeId: 'other', startFrame: 2, endFrameExclusive: 7, destination: 5 };
+    const f = await fixture(t, { clips: [clip('a', { inserts: [insert] })] });
+    await f.shown(2);
+    const picture = f.pictures[0];
+    picture.readyState = 0;
+    await f.click('beginning');
+    await until(() => picture.dataset.takeId === 'other');
+    assert.ok(f.videos.every(v => v.paused));
+    f.player.seek(8 / 24);
+    picture.readyState = 3;
+    await picture.emit('loadedmetadata');
+    await picture.emit('seeked');
+    await f.shown(13);
+    assert.equal(f.element.dataset.frameTakeId, 'take-a');
+    assert.ok([...f.videos, ...f.pictures].every(v => v.paused && v.hidden));
+    assert.equal(f.get('[data-error]').hidden, true);
+});
 test('loading frames disable both marks, including programmatically delivered clicks', async t => {
     const load = gate(), f = await fixture(t, { fetchFrame: () => load.promise });
     assert.equal(f.button('mark-start').disabled, true); assert.equal(f.button('mark-end').disabled, true);
