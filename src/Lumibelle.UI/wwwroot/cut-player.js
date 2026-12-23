@@ -248,16 +248,24 @@ export function attach(root, dotnet, project) {
             if (ranges.start(i) <= seconds && seconds < ranges.end(i)) return true;
         return false;
     }
+    function setBoundaryTimer(callback, delay) {
+        clearTimeout(boundaryTimer);
+        const timer = setTimeout(() => {
+            if (boundaryTimer !== timer) return;
+            boundaryTimer = null;
+            callback();
+        }, delay);
+        boundaryTimer = timer;
+    }
     // The soundtrack can keep playing when the browser throttles animation frames.
     function scheduleBoundary() {
-        clearTimeout(boundaryTimer);
         if (!desired || transitioning || active.paused || (!staged && !showing)) return;
         const frame = showing ? insertEnd(showing.insert) : staged.start;
         const delay = 1000 * (frame / clips[index].fps - active.currentTime);
-        boundaryTimer = setTimeout(() => { updateClock(); scheduleBoundary(); }, Math.max(4, delay));
+        setBoundaryTimer(() => { updateClock(); scheduleBoundary(); }, Math.max(4, delay));
     }
     function resetPictures() {
-        clearTimeout(boundaryTimer);
+        clearTimeout(boundaryTimer); boundaryTimer = null;
         staged?.controller.abort();
         showing?.controller.abort();
         staged = showing = null; remaining = [];
@@ -357,7 +365,7 @@ export function attach(root, dotnet, project) {
                     return;
                 }
                 // Hold the final frame before replacing either the picture or the clip.
-                boundaryTimer = setTimeout(() => continueAtBoundary(clip, ended), 1000 / clip.fps);
+                setBoundaryTimer(() => continueAtBoundary(clip, ended), 1000 / clip.fps);
                 return;
             }
             transitioning = false;

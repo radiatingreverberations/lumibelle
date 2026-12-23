@@ -60,7 +60,7 @@ class Element {
     async play() { this.paused = false; await this.emit('playing'); }
     load() {}
 }
-async function fixture(t, { clips = [clip(), clip('b')], selected = 'a', fetchFrame, invoke } = {}) {
+async function fixture(t, { clips = [clip(), clip('b')], selected = 'a', fetchFrame, invoke, timers = {} } = {}) {
     const elements = new Map(), videos = [new Element(), new Element()], calls = [], requests = [], frames = [];
     const get = selector => { if (!elements.has(selector)) elements.set(selector, new Element()); return elements.get(selector); };
     const pictures = [new Element(), new Element()];
@@ -77,7 +77,7 @@ async function fixture(t, { clips = [clip(), clip('b')], selected = 'a', fetchFr
         },
         get clips() { return copy(clips); }, get version() { return version; }, get callbacks() { return callbacks; }
     };
-    const context = vm.createContext({ console, AbortController, DOMException, setTimeout, clearTimeout,
+    const context = vm.createContext({ console, AbortController, DOMException, setTimeout, clearTimeout, ...timers,
         setInterval: () => 0, clearInterval() {}, requestAnimationFrame: fn => { tick = fn; return 1; }, cancelAnimationFrame() {},
         document: new Element(), window: new Element(),
         Image: class { async decode() {} },
@@ -251,6 +251,35 @@ for (const adjacent of [false, true]) test(`a lagging visible insert reaches its
     assert.equal(picture.hidden, true);
     assert.equal(following.hidden, false);
     assert.equal(clock.currentTime, 20 / 24);
+});
+test('a pending boundary timeout cannot cancel the final frame handoff', async t => {
+    const pending = new Map();
+    const timers = {
+        setTimeout(fn, delay) { pending.set(fn, delay); return fn; },
+        clearTimeout(fn) { pending.delete(fn); }
+    };
+    const insert = { takeId: 'other', startFrame: 2, endFrameExclusive: 4, destination: 18 };
+    const f = await fixture(t, { clips: [clip('a', { inserts: [insert] }), clip('b')], timers });
+    for (const v of [...f.videos, ...f.pictures]) v.readyState = 4;
+    await f.click('beginning');
+    await until(() => f.videos.some(v => !v.paused));
+    const clock = f.videos.find(v => !v.paused);
+    const following = f.videos.find(v => v !== clock);
+    clock.currentTime = 18 / 24;
+    f.tick();
+    const boundary = [...pending.keys()].find(fn => pending.get(fn) < 100);
+    assert.ok(boundary);
+    clock.currentTime = 20 / 24; clock.ended = true; clock.paused = true;
+    await clock.emit('ended');
+    const hold = () => [...pending.keys()].find(fn => pending.get(fn) === 1000 / 24);
+    await until(hold);
+    assert.equal(f.pictures[0].currentTime, 3 / 24);
+    assert.equal(pending.has(boundary), false);
+    boundary(); // Even if already queued by the browser, it cannot cancel the new timer.
+    assert.ok(following.paused);
+    hold()();
+    await until(() => !following.paused);
+    assert.equal(f.element.dataset.clipId, 'b');
 });
 test('a quarter-frame-early timeupdate cannot hand off before the final insert frame', async t => {
     const insert = { takeId: 'other', startFrame: 2, endFrameExclusive: 4, destination: 18 };
