@@ -23,6 +23,9 @@ public sealed record ReviewStepProposal(ReviewStepKind Kind, Guid? ShotId, strin
     public double? Duration { get; init; }
     public TakeTrimRange? Trim { get; init; }
     public int Takes { get; init; } = 1;
+    // Omit when unused to preserve the serialized intent of existing retry receipts.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? Seed { get; init; }
     public VideoResolution? Resolution { get; init; }
     /// <summary>GenerateTakes: a global setup by name or id, instead of the one selected at approval.</summary>
     public string? Setup { get; init; }
@@ -82,7 +85,7 @@ internal static class ReviewActionValidation
             return step with { ShotId = null, AssetId = p.AssetId, ImageId = p.ImageId, After = instruction, Takes = p.Takes, Workflow = p.Workflow, Preset = p.Preset, ReferenceImages = extra };
         }
         var row = snapshot.Row(p.ShotId ?? Guid.Empty) ?? throw new WorkspaceStoreException("Name the shot to change.");
-        var setup = row.Setup ?? throw new WorkspaceStoreException($"Shot #{row.Number} has no setup yet. Open it in Shots once before editing to it.");
+        var setup = row.Setup ?? throw new WorkspaceStoreException($"Shot #{row.Number} has no setup yet. Call prepare_shot before editing it.");
         var shot = setup.Shot;
         switch (p.Kind)
         {
@@ -146,6 +149,8 @@ internal static class ReviewActionValidation
                 return step with { TakeId = p.TakeId };
             case ReviewStepKind.GenerateTakes:
                 if (p.Takes is < 1 or > 4) throw new WorkspaceStoreException("Ask for one to four takes.");
+                if (p.Seed is < 0 || p.Seed > long.MaxValue - p.Takes + 1)
+                    throw new WorkspaceStoreException("The starting seed and all following candidates must fit a nonnegative 64-bit integer.");
                 if (p.Resolution is { } resolution && !Enum.IsDefined(resolution)) throw new WorkspaceStoreException("Choose one of the listed sizes.");
                 if (row.Coverage.Duration is null) throw new WorkspaceStoreException($"Shot #{row.Number} has no duration. Set one in Shots first.");
                 GenerationSetup? named = null;

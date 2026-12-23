@@ -9,22 +9,24 @@
         @if (_selection is not null)
         {
             <div class="region-controls">
-                @if (EditArea) { <label>Paint<select @bind="_layer" @bind:after="Render"><option value="edit">Edit pixels</option><option value="context">Input crop</option></select></label> }
+                @if (EditArea && !CropOnly) { <label>Paint<select @bind="_layer" @bind:after="Render"><option value="edit">Edit pixels</option><option value="context">Input crop</option></select></label> }
+                @if (!CropOnly) {
                 <label>Tool<select @bind="_tool" @bind:after="Render"><option value="brush">Brush</option><option value="rectangle">Rectangle</option><option value="erase">Eraser</option><option value="pan">Pan</option></select></label>
                 <label>Brush size<input type="range" min="1" max="30" @bind="_brush" @bind:after="Render" /> @_brush%</label>
+                }
                 <label>Zoom<input type="range" min="100" max="400" step="25" @bind="_zoom" @bind:after="Render" /> @_zoom%</label>
-                <button disabled="@(_undo.Count == 0)" @onclick="Undo">Undo</button><button disabled="@(_redo.Count == 0)" @onclick="Redo">Redo</button><button @onclick="Clear">@(EditArea ? "Clear edit area" : "Clear protection")</button>
-                <label>View<select @bind="_view" @bind:after="Render"><option value="selection">Selections</option><option value="original">Original</option><option value="input">What the model receives</option></select></label>
+                <button disabled="@(_undo.Count == 0)" @onclick="Undo">Undo</button><button disabled="@(_redo.Count == 0)" @onclick="Redo">Redo</button>@if (!CropOnly) { <button @onclick="Clear">@(EditArea ? "Clear edit area" : "Clear protection")</button> }
+                <label>View<select @bind="_view" @bind:after="Render"><option value="selection">Selections</option><option value="original">Original</option>@if (FramePng is null) { <option value="input">What the model receives</option> }</select></label>
             </div>
             <div class="region-controls region-input-crop" role="group" aria-label="Input crop">
                 <span role="status"><strong>Model input:</strong> @InputCropLabel</span>
                 @if (EditArea) {
-                    <button disabled="@_busy" @onclick="CropInputToSelection">Crop input to selection</button>
+                    @if (!CropOnly) { <button disabled="@_busy" @onclick="CropInputToSelection">Crop input to selection</button> }
                     <button @onclick="AdjustInputCrop">Adjust input crop</button>
                     <button @onclick="FullContext">Use full image</button>
                 }
             </div>
-            <p class="field-hint">@(EditArea
+            <p class="field-hint">@(CropOnly ? "Drag a rectangle to keep part of this frame." : EditArea
                 ? "Paint blue where the result may change. Pixels outside the edit area stay unchanged. Purple protection stays in place. Selecting an area does not crop the input."
                 : ReferenceOnly ? "Paint purple to hide parts of this reference from the model. The original reference stays unchanged."
                 : "Paint purple to hide pixels from the model and restore them in the result. Your existing edit-area selection is kept.")</p>
@@ -43,15 +45,18 @@
     </DialogContent>
     <DialogActions>
         <DialogFooter>
-            <Tools><button type="button" class="lumi-button danger" disabled="@_busy" @onclick="RemoveLayer">@(EditArea ? "Remove edit area" : "Remove protection")</button></Tools>
+            <Tools><button type="button" class="lumi-button danger" disabled="@_busy" @onclick="RemoveLayer">@(CropOnly ? "Remove crop" : EditArea ? "Remove edit area" : "Remove protection")</button></Tools>
             <ChildContent>
                 <DialogDismiss Label="Cancel" OnDismiss="RequestCancel" Disabled="_busy" Confirming="_confirmingDiscard" OnDiscard="Cancel" OnKeepEditing="() => _confirmingDiscard = false" />
-                <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(_busy || _selection is null)" OnClick="Apply">@(EditArea ? "Apply edit area" : "Apply protection")</MudButton>
+                <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="@(_busy || _selection is null)" OnClick="Apply">@(CropOnly ? "Apply crop" : EditArea ? "Apply edit area" : "Apply protection")</MudButton>
             </ChildContent>
         </DialogFooter>
     </DialogActions>
 </MudDialog>
 @code {
+    [Parameter] public bool CropOnly { get; set; }
+    [Parameter] public FramePreparation? SavedFrame { get; set; }
+    [Parameter] public byte[]? FramePng { get; set; }
     [Parameter] public Guid ProjectId { get; set; }
     [Parameter, EditorRequired] public AssetImageReference Source { get; set; } = null!;
     [Parameter] public RegionalImageSelection? Initial { get; set; }
@@ -66,7 +71,7 @@
     [Parameter] public EventCallback Cancelled { get; set; }
     private MudDialog? _dialog; private bool _visible = true, _confirmingDiscard;
     private static readonly DialogOptions Options = DialogSizes.Media with { CloseOnEscapeKey = false };
-    private string Title => EditArea ? "Edit area" : "Protect areas";
+    private string Title => CropOnly ? "Crop frame" : EditArea ? "Edit area" : "Protect areas";
     private RegionalImageSelection? _selection;
     private byte[]? _original;
     private IJSObjectReference? _module; private DotNetObjectReference<ImageRegionEditor>? _reference;
@@ -93,13 +98,17 @@
             _aspect = Aspect;
             if (EditArea && ReferenceOnly) throw new AiGenerationException("An edit area is only available for Image 1.");
             _layer = EditArea ? "edit" : "protect";
-            await using var media = await AssetStore.OpenImageAsync(ProjectId, Source.AssetId, Source.ImageId);
+            if (CropOnly) { _layer = "context"; _tool = "rectangle"; }
+            await using var media = FramePng is null ? await AssetStore.OpenImageAsync(ProjectId, Source.AssetId, Source.ImageId)
+                : new AssetMedia(new MemoryStream(FramePng),"image/png",DateTimeOffset.UtcNow);
             if (media is null) throw new AiGenerationException("The source image is unavailable.");
             _original = await RegionalImageEdits.OriginalAsync(media.Content);
             var size = ImageInspector.Inspect(_original);
             var hash = RegionalImageEdits.Hash(_original);
             if (Initial is not null && (Initial.Source != Source || Initial.SourceHash != hash)) throw new AiGenerationException("The source changed. Remove the old selections and select the areas again.");
             _selection = Initial?.Copy() ?? new() { Source = Source, SourceHash = hash, Width = size.Width, Height = size.Height, Context = Crop ?? new() { X = 0, Y = 0, Width = 1, Height = 1 } };
+            if (Initial == null && SavedFrame != null)
+                _selection = _selection with { Strokes = SavedFrame.Strokes, Context = SavedFrame.Crop ?? _selection.Context };
             if (EditArea) _selection = _selection with { Mode = RegionalEditMode.Edit };
         }
         catch (Exception e) { _error = e.Message; }
@@ -163,7 +172,7 @@
         try {
             RegionalImageEdits.Validate(_selection);
             var masks = RegionalImageEdits.Masks(_selection);
-            if (!ReferenceOnly && !masks.Edit.Any(x => x)) throw new AiGenerationException(EditArea ? "Select at least one editable pixel outside the protected areas." : "Leave at least one editable pixel unprotected.");
+            if (!CropOnly && !ReferenceOnly && !masks.Edit.Any(x => x)) throw new AiGenerationException(EditArea ? "Select at least one editable pixel outside the protected areas." : "Leave at least one editable pixel unprotected.");
             if (!EditArea && !masks.Protect.Any(x => x)) await RemoveLayer();
             else await Finish(_selection);
         }

@@ -39,6 +39,17 @@ public sealed class FileCutStore(ProjectFiles files, IShotStore shots, TimeProvi
                 c.StartFrame < 0 || c.EndFrameExclusive <= c.StartFrame || c.EndFrameExclusive > c.FrameCount) ||
             cut.Clips.Select(c => c.Id).Distinct().Count() != cut.Clips.Count)
             throw new WorkspaceStoreException("The cut contains an invalid clip or frame range. Its saved version has not been replaced.");
+        foreach (var clip in cut.Clips)
+        {
+            long end = 0;
+            foreach (var p in (clip.Inserts ?? []).OrderBy(p => p?.Destination))
+            {
+                if (p == null || p.TakeId == Guid.Empty || p.StartFrame < 0 || p.EndFrameExclusive <= p.StartFrame ||
+                    p.Destination < end || p.End > clip.FrameCount)
+                    throw new WorkspaceStoreException("Picture inserts must fit the underlying take without overlapping.");
+                end = p.End;
+            }
+        }
     }
 
     public async Task<CutDocument> SaveAsync(Guid projectId, IReadOnlyList<CutClip> clips, long expectedRevision, CancellationToken ct = default)
@@ -53,6 +64,18 @@ public sealed class FileCutStore(ProjectFiles files, IShotStore shots, TimeProvi
         var library = await shots.LoadAsync(projectId, ct);
         foreach (var clip in captured)
         {
+            var baseline = previous.Clips.FirstOrDefault(c => c.Id == clip.Id);
+            if (baseline?.Inserts?.Count > 0 && clip.TakeId != baseline.TakeId &&
+                !CutRefinements.Matches(library.Takes.FirstOrDefault(t => t.Id == baseline.TakeId),
+                    library.Takes.FirstOrDefault(t => t.Id == clip.TakeId)))
+                throw new WorkspaceStoreException("Remove the picture inserts before replacing their soundtrack take.");
+            foreach (var p in clip.Inserts ?? [])
+            {
+                var picture = library.Takes.FirstOrDefault(t => t.Id == p.TakeId);
+                if (picture == null && baseline?.Inserts?.Contains(p) == true) continue;
+                if (picture == null || picture.FrameCount < p.EndFrameExclusive || picture.Fps != clip.Fps)
+                    throw new WorkspaceStoreException("Choose available picture frames at the same frame rate as the soundtrack take.");
+            }
             var take = library.Takes.FirstOrDefault(t => t.Id == clip.TakeId && t.ShotId == clip.ShotId);
             if (take is not null)
             {

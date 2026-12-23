@@ -30,6 +30,17 @@ public sealed partial class ShotTests
     }
 
     [Fact]
+    public void DefaultVideoRefinementProtectsTheExistingEdit()
+    {
+        var prompt = MotionReferencePolicy.Render(H3Policy.Compile(Ready()), MotionReferencePolicy.DefaultInstructions, 1);
+        Assert.Contains("first and last frames", prompt);
+        Assert.Contains("stationary camera perfectly still", prompt);
+        Assert.Contains("same moment", prompt);
+        Assert.Contains("visible mouth movements", prompt);
+        Assert.Contains("background music", prompt);
+    }
+
+    [Fact]
     public void MotionInstructionsReplaceWithoutAccumulatingAndKeepStructuredSections()
     {
         var shot = Ready() with { Duration = 5 }; var original = H3Policy.Compile(shot);

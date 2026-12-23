@@ -457,8 +457,8 @@ public sealed partial class ComfyH3Video(IHttpClientFactory clients, IComfyExecu
         if (key == "larry") scheduleModel = model;
         Node("6", "BasicGuider", new { model = Link(model), conditioning = Link(guided) });
         Node("7", "RandomNoise", new { noise_seed = seed });
-        H3PresetGraph.Sampler(key, refine is null ? sampling.Sampler : "res_multistep", Node);
-        if (refine is not null) Node("9", "BasicScheduler", new { model = Link(scheduleModel), scheduler = "simple", steps = refine.Refinement.Steps, denoise = refine.Refinement.Denoise });
+        H3PresetGraph.Sampler(key, refine is null ? sampling.Sampler : RefinementPolicy.Sampler, Node);
+        if (refine is not null) Node("9", "BasicScheduler", new { model = Link(scheduleModel), scheduler = RefinementPolicy.Scheduler, steps = refine.Refinement.Steps, denoise = refine.Refinement.Denoise });
         else H3PresetGraph.Schedule(key, sampling, scheduleModel, Node);
         var source = motionLatent ?? Link("5", latent);
         if (refine is { Refinement: var r })
@@ -478,7 +478,7 @@ public sealed partial class ComfyH3Video(IHttpClientFactory clients, IComfyExecu
         Node("10", "SamplerCustomAdvanced", new { noise = Link("7"), guider = Link("6"), sampler = Link("8"), sigmas, latent_image = source });
         var output = H3PreviewUpscaling.Apply(s, Node);
         // Refine keeps the take's audio exactly: decode the saved audio latent beside the new video.
-        var keepAudio = refine?.Refinement.Mode == TakeRefinementMode.Refine;
+        var keepAudio = RefinementPolicy.KeepsAudio(refine?.Refinement.Mode);
         if (keepAudio)
         {
             Node("34", "LTXVSeparateAVLatent", new { av_latent = Link("10") });
@@ -498,8 +498,23 @@ public sealed partial class ComfyH3Video(IHttpClientFactory clients, IComfyExecu
         Node("14", "SaveVideo", new Dictionary<string, object> { ["video"] = Link("13"), ["filename_prefix"] = "lumibelle/" + clientId + "/video", ["format"] = "mp4", ["format.codec"] = "h264" });
         if (refine is not null || s.OutputPolicy?.SaveLosslessFrames != false)
         {
-            Node("17", "RebatchImages", new { images = Link("11"), batch_size = LosslessFrameArchive.SegmentFrames });
-            Node("15", "SaveAnimatedWEBP", new { images = Link("17"), filename_prefix = "lumibelle/" + clientId + "/frames", fps = 24, lossless = true, quality = performance.ArchiveQuality, method = performance.ArchiveMethod });
+            // A still WebP has no "animated" UI flag. ComfyUI cannot merge its result
+            // with animated segments in one mapped SaveAnimatedWEBP call (e.g. 73 frames).
+            void Archive(string id, string images, string prefix) => Node(id, "SaveAnimatedWEBP", new
+            {
+                images = Link(images), filename_prefix = $"lumibelle/{clientId}/{prefix}", fps = 24,
+                lossless = true, quality = performance.ArchiveQuality, method = performance.ArchiveMethod
+            });
+            var body = "11";
+            if (s.FrameCount > 1 && s.FrameCount % LosslessFrameArchive.SegmentFrames == 1)
+            {
+                body = "archive-body";
+                Node(body, "ImageFromBatch", new { image = Link("11"), batch_index = 0, length = s.FrameCount - 1 });
+                Node("archive-last", "ImageFromBatch", new { image = Link("11"), batch_index = s.FrameCount - 1, length = 1 });
+                Archive("archive-still", "archive-last", "last-frame");
+            }
+            Node("17", "RebatchImages", new { images = Link(body), batch_size = LosslessFrameArchive.SegmentFrames });
+            Archive("15", "17", "frames");
         }
         // Single frames kept as PNGs with stock nodes, picked from the same decoded images as the MP4.
         else if (s.OutputPolicy?.KeptFrames is { } kept)
@@ -542,6 +557,14 @@ public sealed partial class ComfyH3Video(IHttpClientFactory clients, IComfyExecu
         var videos = videoOutput.TryGetProperty("images", out var im) ? im : videoOutput.TryGetProperty("videos", out var vi) ? vi : throw new WorkspaceStoreException("No video output was returned.");
         var saveFrames = run.Refinement is not null || run.Snapshot.OutputPolicy?.SaveLosslessFrames != false;
         var frames = saveFrames ? outputs.GetProperty("15").GetProperty("images").EnumerateArray().ToArray() : [];
+        // Older runs may already include the final still in output 15.
+        if (saveFrames && outputs.TryGetProperty("archive-still", out var still))
+        {
+            var images = still.GetProperty("images");
+            if (images.GetArrayLength() != 1 || run.Snapshot.FrameCount % LosslessFrameArchive.SegmentFrames != 1)
+                throw new WorkspaceStoreException("Unexpected lossless still at the end of the video.");
+            frames = [.. frames, images[0]];
+        }
         var expectedFiles = saveFrames ? (run.Snapshot.FrameCount + LosslessFrameArchive.SegmentFrames - 1) / LosslessFrameArchive.SegmentFrames : 0;
         if (videos.GetArrayLength() != 1 || frames.Length != expectedFiles || frames.Select(ViewUrl).Distinct().Count() != frames.Length) throw new WorkspaceStoreException("The returned video/frame sequence is incomplete or duplicated.");
         using var http = Client(run.Snapshot.ExecutionComfyUrl);

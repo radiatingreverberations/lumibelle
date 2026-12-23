@@ -6,6 +6,8 @@ namespace lumibelle.Services.Shots;
 
 public interface IShotStore
 {
+    Task<PreparedPicture> PrepareFrameAsync(Guid project, ShotContinuityFrame frame, byte[] png, CancellationToken ct) =>
+        throw new WorkspaceStoreException("Continuity preparation is unavailable.");
     /// <summary>The shot document. Recovery versions carry no shots or setups; use <see cref="LoadRecoveryAsync"/> or <see cref="LoadCompleteAsync"/>.</summary>
     Task<ShotDocument> LoadAsync(Guid projectId, CancellationToken ct = default);
     /// <summary>The shot document including every recovery version's shots and setups.</summary>
@@ -54,8 +56,11 @@ public interface IShotStore
         H3UpscalerImplementation implementation, CancellationToken ct = default) => throw new WorkspaceStoreException("Refinement storage is unavailable.");
 }
 
-public sealed partial class FileShotStore(ProjectFiles files, TimeProvider clock, TakeFrameReader? frameReader = null, IProductionMediaTools? mediaTools = null, lumibelle.Services.AI.IAiJobStore? jobs = null) : IShotStore
+public sealed partial class FileShotStore(ProjectFiles files, TimeProvider clock, TakeFrameReader? frameReader = null, IProductionMediaTools? mediaTools = null, lumibelle.Services.AI.IAiJobStore? jobs = null, ContinuityFrames? continuity = null) : IShotStore
 {
+    public Task<PreparedPicture> PrepareFrameAsync(Guid project, ShotContinuityFrame frame, byte[] png, CancellationToken ct) =>
+        (continuity ?? throw new WorkspaceStoreException("Continuity preparation is unavailable.")).PrepareAsync(project, frame, png, ct);
+
     // Recovery versions hold complete copies of every shot (most of a large project's data) and
     // are only read when one is restored, so they are stored apart and left out of loads.
     internal static readonly ProjectDocumentStore<ShotDocument> Documents = new(new()

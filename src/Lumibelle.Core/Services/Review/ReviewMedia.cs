@@ -1,5 +1,6 @@
 using lumibelle.Models;
 using lumibelle.Services.AI;
+using lumibelle.Services.Assets;
 using lumibelle.Services.Shots;
 using lumibelle.Services.Story;
 using SixLabors.ImageSharp;
@@ -16,6 +17,24 @@ namespace lumibelle.Services.Review;
 public sealed class ReviewMedia(IShotStore shots, ProjectFiles files, IProductionMediaTools media, IAiSettingsStore settings)
 {
     public const int MaximumTiles = 24, DefaultTile = 480;
+
+    public static Task<byte[]> CroppedKeyframeAsync(Stream source, ImageCropRegion crop, CancellationToken ct) =>
+        ComfyReferenceImageEditor.PrepareSourcePngAsync(source, crop, ct);
+
+    // Use exactly the recording interval and conversion passed to H3.
+    public async Task<byte[]> VoiceExcerptAsync(Stream source, ReelAudioExcerpt excerpt, CancellationToken ct)
+    {
+        var folder = Directory.CreateTempSubdirectory("lumibelle-audition-");
+        try
+        {
+            var input = Path.Combine(folder.FullName, "recording");
+            var output = Path.Combine(folder.FullName, "excerpt.wav");
+            await using (var copy = File.Create(input)) await source.CopyToAsync(copy, ct);
+            await media.PrepareVoiceAsync(input, output, excerpt.Start, excerpt.Duration, (await settings.LoadAsync(ct)).H3, ct);
+            return await File.ReadAllBytesAsync(output, ct);
+        }
+        finally { folder.Delete(true); }
+    }
 
     /// <summary>Samples the saved cut in clip order, including only frames inside each clip's trim.</summary>
     public Task<ReviewSheet> CutSheetAsync(ProjectReviewSnapshot snapshot, int firstClip, int lastClip, int frames = 4, CancellationToken ct = default)
@@ -37,7 +56,10 @@ public sealed class ReviewMedia(IShotStore shots, ProjectFiles files, IProductio
             {
                 var frame = clip.StartFrame + (int)Math.Round(sample * (clip.EndFrameExclusive - clip.StartFrame - 1d) / (frames - 1));
                 var time = start + (frame - clip.StartFrame) / clip.Fps;
-                tiles.Add((take, frame, $"Clip {i + 1}, shot #{snapshot.Row(clip.ShotId)?.Number}, cut {CutTimes.Format(time)}, take frame {frame + 1}"));
+                var picture = clip.PictureAt(frame);
+                var visible = snapshot.Shots.Takes.FirstOrDefault(t => t.Id == picture.TakeId)
+                    ?? throw new WorkspaceStoreException($"A picture insert for clip {i+1} is unavailable.");
+                tiles.Add((visible, picture.Frame, $"Clip {i + 1}, shot #{snapshot.Row(visible.ShotId)?.Number}, cut {CutTimes.Format(time)}, take frame {picture.Frame + 1}"));
             }
             start += clip.Duration;
         }

@@ -1,7 +1,37 @@
 namespace lumibelle.Models;
 
+// Positions are in source frames of the soundtrack take, before trimming.
+// Hidden intervals survive a trim and reappear when the trim is reset.
+public sealed record PictureInsert(Guid TakeId, int StartFrame, int EndFrameExclusive, int Destination)
+{
+    public long End => (long)Destination + EndFrameExclusive - StartFrame;
+}
+
 public sealed record CutClip
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public List<PictureInsert>? Inserts { get; set; }
+    public (Guid TakeId, int Frame) PictureAt(int frame)
+    {
+        var insert = Inserts?.FirstOrDefault(p => p.Destination <= frame && frame < p.End);
+        return insert == null ? (TakeId,frame) : (insert.TakeId,insert.StartFrame + (frame - insert.Destination));
+    }
+
+    public IEnumerable<(Guid TakeId,int Start,int End)> Pictures()
+    {
+        var at = StartFrame;
+        foreach (var p in (Inserts ?? []).OrderBy(p => p.Destination))
+        {
+            if (p.End <= at || p.Destination >= EndFrameExclusive) continue;
+            if (p.Destination > at) yield return (TakeId,at,p.Destination);
+            at = Math.Max(at,p.Destination);
+            var end = (int)Math.Min(p.End,EndFrameExclusive);
+            var first = p.StartFrame + (at-p.Destination);
+            yield return (p.TakeId,first,first+(end-at));
+            at = end;
+        }
+        if (at < EndFrameExclusive) yield return (TakeId,at,EndFrameExclusive);
+    }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid ShotId { get; set; }
     public Guid TakeId { get; set; }

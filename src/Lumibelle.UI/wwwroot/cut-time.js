@@ -1,5 +1,10 @@
 export const duration = c => (c.endFrameExclusive - c.startFrame) / c.fps;
 export const totalTime = clips => clips.reduce((n, c) => n + duration(c), 0);
+export function pictureAt(clip, frame) {
+    const p = clip.inserts?.find(x => frame >= x.destination && frame - x.destination < x.endFrameExclusive - x.startFrame);
+    return p ? { takeId: p.takeId, frame: p.startFrame + frame - p.destination } : { takeId: clip.takeId, frame };
+}
+
 export function locate(clips, seconds) {
     let offset = Math.max(0, seconds);
     for (let i = 0; i < clips.length; i++) {

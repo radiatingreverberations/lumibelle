@@ -24,6 +24,21 @@ public sealed class CutExportMediaTests : IDisposable
     private readonly CancellationTokenSource _timeout = new(TimeSpan.FromMinutes(2));
     private readonly ProductionMediaTools _media = new();
     [Fact(Skip = OptIn, SkipUnless = nameof(MediaTestsEnabled))]
+    public async Task PictureOnlyInsertsPreserveAudioAtExactFrameBoundaries()
+    {
+        var red = await Fixture("red", audioSeconds: 2);
+        var blue = await Fixture("blue");
+        var output = Path.Combine(_directory,"inserts.mp4");
+        var segment = new CutExportSegment(red,0,48,24) { Pictures =
+            [new(red,0,12),new(blue,3,20),new(red,29,39),new(blue,0,9)] };
+        await _media.ExportCutAsync([segment],output,_settings,_timeout.Token);
+        await AssertVideo(output,48,2,audio:true);
+        foreach (var frame in new[] { 11,12,28,29,38,39,47 })
+            await AssertColor(output,frame,frame is 11 or 29 or 38);
+        Assert.True(Rms(await Audio(output),.6,1.1) > .02);
+    }
+
+    [Fact(Skip = OptIn, SkipUnless = nameof(MediaTestsEnabled))]
     public async Task CombinedMediaCanExceedTheGenerationFrameLimitWithoutAudioDrift()
     {
         var voiced = await Fixture("red", audioSeconds: 2); var silent = await Fixture("blue");
@@ -89,6 +104,19 @@ public sealed class CutExportMediaTests : IDisposable
         Assert.Contains("estimated subtitle timing in clip 3", result.Notice);
         Assert.False(Directory.Exists(models));
         await AssertVideo(output, frames: 24, duration: 1, audio: false);
+
+        // A picture with its own sound must not introduce speech or change the underlying cue.
+        var insert = await Fixture("red", audioSeconds: 2);
+        var alternate = Path.Combine(_directory, "scripted-insert.mp4");
+        var replaced = segment with { Pictures = [new(silent, 0, 4), new(insert, 7, 27)] };
+        await _media.ExportCutAsync([replaced], alternate, _settings, new(CutSubtitleMode.Selectable), models, _timeout.Token);
+        await AssertVideo(alternate, frames: 24, duration: 1, audio: false);
+        await AssertColor(alternate, 4, red: true);
+        async Task<string> Cues(string file) => System.Text.Encoding.UTF8.GetString(await Run(_settings.Ffmpeg,
+            ["-v", "error", "-i", file, "-map", "0:s:0", "-f", "srt", "pipe:1"]));
+        var cues = await Cues(output);
+        Assert.Contains("No?", cues);
+        Assert.Equal(cues, await Cues(alternate));
     }
 
     [Fact(Skip = "Set LUMIBELLE_TEST_FFMPEG=1 and LUMIBELLE_TEST_WHISPER_MODELS to a model cache. Requires FFmpeg with whisper and flite.",

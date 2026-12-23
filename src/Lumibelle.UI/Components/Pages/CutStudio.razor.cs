@@ -43,12 +43,13 @@ public partial class CutStudio
     private CutPlayer? _sequence;
     private CutClip? Selected => _doc.Clips.FirstOrDefault(c => c.Id == _selected);
     private Guid[] UnavailableTakes => _doc.Clips.Where(c => Issue(c) is not null).Select(c => c.TakeId).Distinct().ToArray();
-    private static readonly RenderFragment ChooserSummary = builder => builder.AddContent(0, "Swap existing clips in place, or add missing shots in shot order. Swapping resets the clip's trim to the full take.");
+    private static readonly RenderFragment ChooserSummary = builder => builder.AddContent(0, "Swap existing clips in place, or add missing shots in shot order. Direct refinements keep trims and inserts. Other swaps use the full take.");
     private static readonly RenderFragment ExportIntro = builder => builder.AddContent(0, "Export the whole cut, or part of it, such as everything from the first clip of a new act.");
     private static string Time(double seconds) => $"{seconds:0.###} s";
     private static string Label(ShotTake take) => TakeDisplay.Label(take);
     private ShotTake? Take(CutClip c) => _shots.Takes.FirstOrDefault(t => t.Id == c.TakeId);
-    private string? Issue(CutClip c) => Take(c) is null ? _shots.Trash.Any(t => t.Take?.Id == c.TakeId) ? "Take is in Trash." : "Take is unavailable." : null;
+    private string? Issue(CutClip c) => c.Inserts?.Any(p => !_shots.Takes.Any(t => t.Id == p.TakeId)) == true
+        ? "A picture insert is unavailable. Restore its source or remove the insert." : Take(c) is null ? _shots.Trash.Any(t => t.Take?.Id == c.TakeId) ? "Take is in Trash." : "Take is unavailable." : null;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -80,7 +81,7 @@ public partial class CutStudio
             var shots = await Shots.LoadAsync(projectId, _lifetime.Token);
             if (_disposed || Id != projectId) return;
             _doc = document; _shots = shots; _selected = _doc.Clips.FirstOrDefault(c => c.Id == Place<Guid?>(Id, "cut", "clip"))?.Id ?? _doc.Clips.FirstOrDefault()?.Id;
-            _undo.Clear(); _redo.Clear(); _choices.Clear(); _version++;
+            _undo.Clear(); _redo.Clear(); _choices.Clear(); _refineOpen = false; _version++;
             _dirty = false; _saveStatus = SaveStatusText.Saved; _error = _trimError = null; _saveFailed = false; _reloadOpen = _chooserOpen = false;
         }
         catch (Exception e) when (e is WorkspaceStoreException or lumibelle.Services.ProjectStoreException) { _loadFailure = e; }
@@ -221,8 +222,9 @@ public partial class CutStudio
                 var entry = CutClip.From(current, take);
                 if (targets.GetValueOrDefault(shot.Id) is var target && target != Guid.Empty)
                 {
-                    if (!_doc.Clips.Any(c => c.Id == target && c.ShotId == shot.Id)) throw new WorkspaceStoreException("The clip to replace is no longer in the cut.");
-                    entry.Id = target;
+                    var currentClip = _doc.Clips.SingleOrDefault(c => c.Id == target && c.ShotId == shot.Id)
+                        ?? throw new WorkspaceStoreException("The clip to replace is no longer in the cut.");
+                    entry = CutRefinements.Replace(currentClip, current, take, latest);
                 }
                 entries.Add(entry);
             }
@@ -265,10 +267,44 @@ public partial class CutStudio
         _swapping = true;
         try
         {
-            await Mutate(() => { var replacement = CutClip.From(shot, take); replacement.Id = clip.Id; _doc.Clips[_doc.Clips.IndexOf(clip)] = replacement; });
+            var replacement = CutRefinements.Replace(clip, shot, take, _shots);
+            await Mutate(() => _doc.Clips[_doc.Clips.IndexOf(clip)] = replacement);
+            _editingInsert = null;
             _previewSelection++;
         }
+        catch (WorkspaceStoreException e) { _trimError = e.Message; }
         finally { _swapping = false; }
+    }
+    private Guid _insertTake;
+    private int _insertStart = 1, _insertEnd = 1, _destination = 1;
+    private PictureInsert? _editingInsert;
+    private void EditInsert(PictureInsert item)
+    {
+        _editingInsert = item;
+        _insertTake = item.TakeId;
+        _insertStart = item.StartFrame + 1;
+        _insertEnd = item.EndFrameExclusive;
+        _destination = item.Destination + 1;
+    }
+    private async Task SaveInsert(CutClip clip)
+    {
+        var take = _shots.Takes.FirstOrDefault(t => t.Id == _insertTake);
+        if (take == null || take.Fps != clip.Fps || _insertStart < 1 || _insertEnd > take.FrameCount ||
+            _insertEnd < _insertStart || _destination < clip.StartFrame + 1 || (long)_destination + _insertEnd - _insertStart > clip.EndFrameExclusive)
+        {
+            _trimError = "Choose a picture range at the same frame rate that fits within the kept frames.";
+            return;
+        }
+        var item = new PictureInsert(take.Id,_insertStart - 1,_insertEnd,_destination - 1);
+        var next = (clip.Inserts ?? []).Where(p => !ReferenceEquals(p,_editingInsert)).ToList();
+        if (next.Any(p => p.Destination < item.End && item.Destination < p.End))
+        {
+            _trimError = "Picture inserts cannot overlap.";
+            return;
+        }
+        next.Add(item);
+        await Mutate(() => clip.Inserts = next.OrderBy(p => p.Destination).ToList());
+        _editingInsert = null;
     }
     private async Task SetFrame(ChangeEventArgs e, bool start)
     {

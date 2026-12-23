@@ -1,4 +1,5 @@
 using lumibelle.Models;
+using lumibelle.Services.Production;
 
 namespace lumibelle.Services.Shots;
 
@@ -84,7 +85,23 @@ public sealed partial class RefinementBatchWorkflow
             {
                 case Pending: return new(item.Options, dependency, []);
                 case Refined(var take):
-                    resolved.ShotFrames[i] = frame with { TakeId = take.Id, Frame = Map(frame.Frame, dependency.Options.Draft.Source.VisibleFrames, take.FrameCount), Name = $"{dependency.Name} · refined" };
+                    var mapped = frame with { TakeId = take.Id, Frame = Map(frame.Frame, dependency.Options.Draft.Source.VisibleFrames, take.FrameCount), Name = $"{dependency.Name} · refined" };
+                    if (frame.Preparation is { } prep)
+                    {
+                        mapped = mapped with { Preparation = prep with { ResultHash = null } };
+                        try
+                        {
+                            var prepared = await ProductionInputs.PreparedAsync(project,mapped,shots,ct);
+                            mapped = mapped with { Preparation = prep with { ResultHash = prepared.Hash } };
+                            adjustments.Add($"{prep.Mode} frame {mapped.Frame+1} {(prepared.Reused ? "reused" : "prepared")} in {prepared.Milliseconds} ms, SHA256 {prepared.Hash}.");
+                        }
+                        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not OutOfMemoryException)
+                        {
+                            adjustments.Add($"Retained {prep.Mode} draft frame from {dependency.Name}. Refined preparation failed. {ex.Message}");
+                            break;
+                        }
+                    }
+                    resolved.ShotFrames[i] = mapped;
                     adjustments.Add($"A shot frame uses the refined take of {dependency.Name}.");
                     break;
                 default:

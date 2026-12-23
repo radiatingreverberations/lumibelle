@@ -198,7 +198,16 @@ public sealed record TakeKeptFrame(int Frame, string FileName, long Bytes)
     public static string File(int frame) => $"kept-frame-{frame:D4}.png";
 }
 /// <summary>A frame of a saved take used as a Picture reference, read from the take rather than saved to Assets. Id identifies the picture binding.</summary>
-public sealed record ShotContinuityFrame(Guid Id, Guid TakeId, int Frame, string Name);
+public sealed record ShotContinuityFrame(Guid Id, Guid TakeId, int Frame, string Name)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FramePreparation? Preparation { get; init; }
+}
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<FrameMode>))]
+public enum FrameMode { Original, Masked, Cleaned }
+public sealed record FrameCleanupRecipe(string Model, string Encoder, string Vae, long Seed);
+public sealed record FramePreparation(FrameMode Mode, ImageCropRegion? Crop, IReadOnlyList<MaskStroke> Strokes,
+    string Instructions, int EdgeBlend, FrameCleanupRecipe? Recipe, string? ResultHash = null);
 public static class ShotFrameMigration
 {
     public static void Add(List<ShotContinuityFrame> frames, ShotContinuityFrame? single)

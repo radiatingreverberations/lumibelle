@@ -42,7 +42,7 @@ else
     @if (_loadFailure is not null) { <LoadFailure Title="Couldn’t open Shots" Error="_loadFailure" Retry="RetryLoadAsync" /> }
     else {
     @if (ScenesMode) {
-        <ScenePlanningHub ProjectId="Id" Scenes="@Scenes.ToArray()" Document="_doc" Library="_assets" SceneId="_sceneId" Busy="@(!_planningInitialized)" Excerpt="@SceneExcerpt" SelectedChanged="SelectPlanningScene" EditEnvironment="scene => OpenDraftEnvironment(scene)" Planning="SceneDraftControls" EnvironmentIssue="DraftEnvironmentIssue" />
+        <ScenePlanningHub @key="_doc.ProjectId" StrategySaved="AcceptStrategy" ProjectId="Id" Scenes="@Scenes.ToArray()" Document="_doc" Library="_assets" SceneId="_sceneId" Busy="@(!_planningInitialized)" Excerpt="@SceneExcerpt" SelectedChanged="SelectPlanningScene" EditEnvironment="scene => OpenDraftEnvironment(scene)" Planning="SceneDraftControls" EnvironmentIssue="DraftEnvironmentIssue" />
     } else {
     <StudioWorkspace @ref="_workspace" Studio="Shots" ProjectId="Id" LeftLabel="Shots" RightLabel="Shot tools" SelectionKey="@_selected?.ToString()" Busy="@(!_planningInitialized)">
         <Left><StudioPane Class="shots-outline" Label="Shots" Title="Shots" Count="@_doc.Shots.Count.ToString()">

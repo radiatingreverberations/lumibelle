@@ -7,6 +7,8 @@
         @if (Clips.Count == 0) { <div class="cut-player-empty"><h2>Assemble your cut</h2><p>No clips yet. Choose saved takes from your shots, then trim and arrange them here.</p><button type="button" class="lumi-button primary" @onclick="ChooseTakes">Choose takes…</button></div> }
         <video playsinline preload="metadata" aria-label="Cut playback" hidden></video>
         <video playsinline preload="metadata" aria-hidden="true" hidden></video>
+        <video class="cut-picture" muted playsinline preload="auto" aria-hidden="true" hidden></video>
+        <video class="cut-picture" muted playsinline preload="auto" aria-hidden="true" hidden></video>
         <img class="cut-paused-frame" alt="" hidden />
         <span class="cut-buffering" role="status" hidden>Buffering…</span>
     </div>

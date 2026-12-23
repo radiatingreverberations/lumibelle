@@ -1,0 +1,5 @@
+.scene-target { display: block; padding-block: .35rem; }
+.coverage-row { display: grid; gap: .45rem; padding-block: .75rem; border-bottom: 1px solid var(--line); }
+.bookends { display: flex; gap: .5rem; }
+.bookends img { width: calc(50% - .25rem); max-height: 10rem; object-fit: contain; background: var(--lumi-media-stage); }
+.coverage-row pre { white-space: pre-wrap; overflow-wrap: anywhere; }

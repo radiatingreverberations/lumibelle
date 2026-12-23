@@ -35,14 +35,14 @@ public sealed class ReviewReadTools(ReviewQueries queries, ReviewMedia media)
         return Text(ReviewQueries.ShotDetail(snapshot, ReviewQueries.Shot(snapshot, shot)));
     });
 
-    [McpServerTool(Name = "list_takes", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Lists a shot's takes, oldest first: id, size, length, whether it is the selected take, and what changed in the shot since it was rendered.")]
+    [McpServerTool(Name = "list_takes", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Lists takes oldest first with presetKey, exact decimal seedText, size, length, selection and changes since rendering. Use seedText when passing a seed to generate_takes.")]
     public Task<string> ListTakes([Description(Project)] string project, [Description(ShotName)] string shot, CancellationToken ct) => Guard(async () =>
     {
         var snapshot = await queries.SnapshotAsync(project, ct);
         return Text(ReviewQueries.Takes(snapshot, ReviewQueries.Shot(snapshot, shot)));
     });
 
-    [McpServerTool(Name = "get_take", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("One take and what it was rendered with: the prompt, pictures, voices and shot frames as they were then. These may differ from the shot as it is now.")]
+    [McpServerTool(Name = "get_take", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Captured prompt, pictures, voices, shot frames, preset, sampling, setup, source and audio handling for one take. Use seedText for its exact seed. refinementOptions reports source eligibility and future audio behavior. Runtime and file checks still apply. Missing historical fields are unknown.")]
     public Task<string> GetTake([Description(Project)] string project, [Description("The take's id, from list_takes.")] string take, CancellationToken ct) => Guard(async () =>
     {
         var snapshot = await queries.SnapshotAsync(project, ct);
@@ -126,8 +126,8 @@ public sealed class ReviewReadTools(ReviewQueries queries, ReviewMedia media)
     [McpServerTool(Name = "list_video_options", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Lists setups and preset keys for generate_takes. Includes the setup selected in Shots, each preset's readiness, and its configured and discovered preset files. If discovery fails, installed files and readiness are unknown.")]
     public Task<string> ListVideoOptions(CancellationToken ct) => Guard(async () => Text(await queries.VideoOptionsAsync(ct)));
 
-    [McpServerTool(Name = "list_image_models", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Lists the image models an EditImage step can name, which is the project's default, whether each can edit, and how many images it takes. Lumibelle does not rank them.")]
-    public Task<string> ListImageModels([Description(Project)] string project, CancellationToken ct) => Guard(async () => Text(await queries.ImageModelsAsync((await queries.ProjectAsync(project, ct)).Id, ct)));
+    [McpServerTool(Name = "list_image_models", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Lists the image models an EditImage step can name, which is the project's default, whether each can edit, and how many images it takes. Set check_files to check local create and edit readiness.")]
+    public Task<string> ListImageModels([Description(Project)] string project, CancellationToken ct, bool check_files = false) => Guard(async () => Text(await queries.ImageModelsAsync((await queries.ProjectAsync(project, ct)).Id, ct, check_files)));
 
     [McpServerTool(Name = "get_queue", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("The AI queue: requests waiting, running or needing attention. Renders and model requests on ComfyUI share one lane.")]
     public Task<string> GetQueue([Description("Limit the list to one project, by id or exact name.")] string? project = null, CancellationToken ct = default) =>

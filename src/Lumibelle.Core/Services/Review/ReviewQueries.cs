@@ -13,7 +13,7 @@ namespace lumibelle.Services.Review;
 /// their number in the shot list ("#31") and carry their id. Nothing here changes a project.
 /// </summary>
 public sealed class ReviewQueries(IProjectStore projects, ProjectReview review, ReviewMedia media, IAssetStore assets, AiJobCoordinator jobs,
-    IGenerationSetupStore setups, IVideoGenerator generator, IAiSettingsStore settings, IProjectAiPreferencesStore preferences)
+    IGenerationSetupStore setups, IVideoGenerator generator, IAiSettingsStore settings, IProjectAiPreferencesStore preferences, IReferenceImageGenerator? creator = null, IReferenceImageEditor? editor = null)
 {
     public async Task<object> ProjectsAsync(CancellationToken ct = default) =>
         (await projects.ListAsync(ct)).Projects.Select(p => new { id = p.Id, name = p.Name, description = p.Description }).ToArray();
@@ -74,7 +74,7 @@ public sealed class ReviewQueries(IProjectStore projects, ProjectReview review, 
                     asset = owner?.Name, imageName = owner?.Images.FirstOrDefault(i => i.Id == p.Image?.MediaId)?.Name,
                     assetId = p.Image?.AssetId, imageId = p.Image?.MediaId, role = p.Image?.Role,
                     // MCP frame numbers start at one.
-                    fromTake = p.Continuity?.TakeId, frame = p.Continuity?.Frame + 1,
+                    fromTake = p.Continuity?.TakeId, frame = p.Continuity?.Frame + 1, preparation = p.Continuity?.Preparation, cleanupSeed = p.Continuity?.Preparation?.Recipe?.Seed.ToString(CultureInfo.InvariantCulture),
                     fromShot = p.Continuity is { } frame && snapshot.OwnerOf(frame.TakeId) is { } source ? "#" + source.Number : null
                 }).ToArray(),
             reels = resolved.Videos.Select(v => new { label = $"<Video {v.Number}>", bindingId = v.Reel.Id, mediaId = v.Reel.Media.Id, name = v.Reel.Name, seconds = v.Reel.Media.Duration, soundtrack = v.Reel.UseSoundtrack }).ToArray(),
@@ -94,6 +94,7 @@ public sealed class ReviewQueries(IProjectStore projects, ProjectReview review, 
     {
         id = take.Id, label = TakeDisplay.Label(take), created = take.CreatedUtc, selected = row.Coverage.SelectedTakeId == take.Id,
         size = TakeDisplay.Dimensions(take), frames = take.FrameCount, seconds = Math.Round(take.FrameCount / take.Fps, 3), seed = take.Seed,
+        seedText = ReviewGeneration.Seed(take.Seed), presetKey = ReviewGeneration.Preset(take.Snapshot),
         changedSince = Changes(ProjectReview.TakeChanges(snapshot, take))
     };
 
@@ -104,12 +105,15 @@ public sealed class ReviewQueries(IProjectStore projects, ProjectReview review, 
         {
             id = take.Id, shot = row is null ? null : "#" + row.Number, shotId = take.ShotId, label = TakeDisplay.Label(take), created = take.CreatedUtc,
             selected = row?.Coverage.SelectedTakeId == take.Id, size = TakeDisplay.Dimensions(take), frames = take.FrameCount, fps = take.Fps, seed = take.Seed,
+            seedText = ReviewGeneration.Seed(take.Seed), timings = take.Timings,
+            generation = ReviewGeneration.Capture(take.Snapshot, take.Refinement, take.GenerationRecipe),
+            refinementOptions = ReviewGeneration.RefinementOptions(take),
             changedSince = Changes(ProjectReview.TakeChanges(snapshot, take)),
             // What the take was rendered with, which may differ from the shot as it is now.
             renderedWith = new
             {
                 prompt = take.Snapshot.Prompt, seconds = rendered.Duration,
-                pictures = resolved.Pictures.Select(p => new { label = $"<Picture {p.Number}>", name = p.Image?.Name ?? p.Continuity?.Name ?? p.Reel?.Name, assetId = p.Image?.AssetId, imageId = p.Image?.MediaId, fromTake = p.Continuity?.TakeId, frame = p.Continuity?.Frame + 1 }).ToArray(),
+                pictures = resolved.Pictures.Select(p => new { label = $"<Picture {p.Number}>", name = p.Image?.Name ?? p.Continuity?.Name ?? p.Reel?.Name, assetId = p.Image?.AssetId, imageId = p.Image?.MediaId, fromTake = p.Continuity?.TakeId, frame = p.Continuity?.Frame + 1, preparation = p.Continuity?.Preparation }).ToArray(),
                 voices = rendered.Voices.Select(v => new { speaker = v.Speaker, recording = snapshot.Assets.Voices.FirstOrDefault(x => x.Id == v.VoiceId)?.Name, voiceId = v.VoiceId }).ToArray(),
                 reels = rendered.Videos.Select(v => new { name = v.Name, soundtrack = v.UseSoundtrack }).ToArray(),
                 startFrame = rendered.StartFrame is { } start ? new { take = start.TakeId, frame = start.Frame + 1 } : null
@@ -160,7 +164,7 @@ public sealed class ReviewQueries(IProjectStore projects, ProjectReview review, 
             {
                 var at = start; start += c.Duration; var row = snapshot.Row(c.ShotId);
                 return new { index = i + 1, starts = CutTimes.Format(at), seconds = Math.Round(c.Duration, 3), shot = row is null ? null : "#" + row.Number, shotId = c.ShotId, title = c.ShotTitle,
-                    take = c.TakeId, isSelectedTake = row?.Coverage.SelectedTakeId == c.TakeId, frames = new { first = c.StartFrame + 1, last = c.EndFrameExclusive } };
+                    id = c.Id, take = c.TakeId, inserts = c.Inserts?.Select(p => new { take = p.TakeId, first = p.StartFrame + 1, last = p.EndFrameExclusive, destination = p.Destination + 1 }), isSelectedTake = row?.Coverage.SelectedTakeId == c.TakeId, frames = new { first = c.StartFrame + 1, last = c.EndFrameExclusive } };
             }).ToArray()
         };
     }
@@ -171,16 +175,18 @@ public sealed class ReviewQueries(IProjectStore projects, ProjectReview review, 
         var found = CutTimes.Locate(snapshot.Cut, seconds) ?? throw new WorkspaceStoreException(snapshot.Cut.Clips.Count == 0 ? "The cut is empty."
             : $"The cut is {CutTimes.Format(CutTimes.Duration(snapshot.Cut))} long; {time} is past its end.");
         var row = snapshot.Row(found.Clip.ShotId);
+        var picture = found.Clip.PictureAt(found.TakeFrame);
         return new { time = CutTimes.Format(seconds), clip = found.ClipIndex + 1, shot = row is null ? null : "#" + row.Number, shotId = found.Clip.ShotId, title = found.Clip.ShotTitle,
-            take = found.Clip.TakeId, takeFrame = found.TakeFrame + 1, secondsIntoClip = Math.Round(found.SecondsIntoClip, 3), clipStarts = CutTimes.Format(found.ClipStartSeconds),
+            pictureTake = picture.TakeId, pictureFrame = picture.Frame + 1, take = found.Clip.TakeId, takeFrame = found.TakeFrame + 1, secondsIntoClip = Math.Round(found.SecondsIntoClip, 3), clipStarts = CutTimes.Format(found.ClipStartSeconds),
             // The cut may be older than the picks; a note on it is about the take it shows.
             isSelectedTake = row?.Coverage.SelectedTakeId == found.Clip.TakeId };
     }
 
     public static object Assets(ProjectReviewSnapshot snapshot) => snapshot.Assets.Assets.Select(a => new
     {
-        id = a.Id, name = a.Name, category = a.Category.ToString(), description = a.Description,
-        images = a.Images.Where(i => i.PendingReview != true).Select(i => new { id = i.Id, name = i.Name, origin = i.Origin.ToString(), size = $"{i.Width} × {i.Height}", cover = i.IsCover,
+        id = a.Id, name = a.Name, category = a.Category.ToString(), description = a.Description, a.Looks, a.PreservationGuidance, a.DefaultVoiceId,
+        candidates = a.Images.Where(i => i.PendingReview == true).Select(i => new { i.Id, i.Name, i.LookId, editedFrom = i.Generation?.Edit?.SourceImageId }),
+        images = a.Images.Where(i => i.PendingReview != true).Select(i => new { id = i.Id, name = i.Name, i.LookId, origin = i.Origin.ToString(), size = $"{i.Width} × {i.Height}", cover = i.IsCover,
             editedFrom = i.Generation?.Edit?.SourceImageId, usedByShots = snapshot.Rows.Where(r => r.Shot.Images.Any(b => b.AssetId == a.Id && b.MediaId == i.Id)).Select(r => "#" + r.Number).ToArray() }).ToArray(),
         voices = snapshot.Assets.Voices.Where(v => v.AssetId == a.Id).Select(v => new { id = v.Id, name = v.Name, isDefault = a.DefaultVoiceId == v.Id }).ToArray()
     }).ToArray();
@@ -204,14 +210,26 @@ public sealed class ReviewQueries(IProjectStore projects, ProjectReview review, 
         var library = await setups.LoadAsync(ct); var configured = await settings.LoadAsync(ct);
         var check = await generator.CheckAsync(configured, ct);
         var known = check.DiscoverySucceeded ? check.Presets.ToDictionary(p => p.Key) : null;
-        return new
+        var active = library.Active();
+        var choices = library.Setups.Where(s => !s.Archived).Select(s =>
         {
-            selectedSetup = library.Active()?.Name,
-            setups = library.Setups.Where(s => !s.Archived).Select(s => new
+            var composition = new ProductionComposition();
+            s.Apply(composition);
+            var shot = composition.Shot;
+            var issue = H3Presets.UnavailableIssue(H3Presets.Key(shot), configured.H3)
+                ?? (known is null ? null : H3Presets.Issue(check, shot));
+            return new
             {
                 id = s.Id, name = s.Name, preset = s.Settings.GenerationPreset is { } key ? H3Presets.Label(key) : null,
+                version = s.Version, selected = s.Id == active?.Id, presetKey = H3Presets.Key(shot),
+                ready = known is null ? (bool?)null : issue is null, issue,
                 resolution = s.Settings.Resolution?.ToString() ?? (s.Settings.NativeResolution ? nameof(VideoResolution.Native) : nameof(VideoResolution.Preview)), takes = s.Settings.TakeCount
-            }).ToArray(),
+            };
+        }).ToArray();
+        return new
+        {
+            selectedSetup = active?.Name, selectedSetupId = active?.Id, selectedPresetKey = choices.FirstOrDefault(s => s.selected)?.presetKey,
+            setups = choices,
             filesChecked = known is not null, filesMessage = known is null ? check.Message : null,
             presets = H3Presets.Offered.Select(key => new
             {
@@ -228,19 +246,41 @@ public sealed class ReviewQueries(IProjectStore projects, ProjectReview review, 
     }
 
     /// <summary>The image models an edit can name, with what each takes. Facts only: it ranks nothing.</summary>
-    public async Task<object> ImageModelsAsync(Guid projectId, CancellationToken ct = default)
+    public async Task<object> ImageModelsAsync(Guid projectId, CancellationToken ct = default, bool checkFiles = false)
     {
         var configured = await settings.LoadAsync(ct);
         var current = await ProjectImageDefaults.ResolveAsync(projectId, null, configured, preferences, ct);
+        var readiness = new Dictionary<ImageWorkflow, object>();
+        if (checkFiles && creator != null && editor != null)
+        {
+            foreach (var w in Enum.GetValues<ImageWorkflow>().Where(w => w != ImageWorkflow.CodexImages))
+            {
+                var local = configured with { DefaultImageWorkflow = w };
+                try
+                {
+                    var create = w == ImageWorkflow.MiniMaxH3 ? null : await creator.CheckAsync(local, ct);
+                    var edit = ImageWorkflowLimits.MaximumReferences(w) == 0 ? null : await editor.CheckAsync(local, ct);
+                    readiness[w] = new { create = create?.Success, edit = edit?.Success, creationStatus = create?.Message, editingStatus = edit?.Message };
+                }
+                catch (Exception ex) when (ex is AiGenerationException or HttpRequestException or TimeoutException ||
+                    ex is OperationCanceledException && !ct.IsCancellationRequested)
+                {
+                    readiness[w] = new { error = ex.Message };
+                }
+            }
+        }
         return new
         {
             projectDefault = current.ToString(),
-            filesChecked = false,
-            note = "Whether a model's files are installed is checked when the edit is queued. A step that names a model without its files fails then.",
+            filesChecked = readiness.Count > 0,
+            note = "Readiness applies to the current local configuration. Queued work uses its own capture.",
             models = Enum.GetValues<ImageWorkflow>().Where(w => w != ImageWorkflow.CodexImages || configured.Codex.Enabled).Select(w => new
             {
-                key = w.ToString(), label = w.Label(), canEdit = ImageWorkflowLimits.MaximumReferences(w) > 0, maximumImages = ImageWorkflowLimits.MaximumReferences(w),
-                isProjectDefault = w == current, usesPreset = w == ImageWorkflow.MiniMaxH3
+                key = w.ToString(), label = w.Label(), local = w != ImageWorkflow.CodexImages, canCreate = w != ImageWorkflow.MiniMaxH3, readiness = readiness.GetValueOrDefault(w), canEdit = ImageWorkflowLimits.MaximumReferences(w) > 0, maximumImages = ImageWorkflowLimits.MaximumReferences(w),
+                isProjectDefault = w == current, usesPreset = w == ImageWorkflow.MiniMaxH3,
+                presets = w == ImageWorkflow.MiniMaxH3 ? H3Presets.Offered : null,
+                resolutions = new[] { 1024, 1440, 2048, 4096 }.Where(n => ImageWorkflowLimits.SupportsResolution(w, n)),
+                aspects = ComfyReferenceImageGenerator.Sizes.Keys.Append("21:9").Distinct().Where(a => ImageAspectPolicy.IsSupported(a, false, w))
             }).ToArray()
         };
     }

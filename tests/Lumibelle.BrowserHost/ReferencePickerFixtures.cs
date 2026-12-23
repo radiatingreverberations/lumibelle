@@ -20,6 +20,8 @@ internal sealed class ReferenceTestProductionStore(FileProductionStore inner) : 
     }
     public Task<ProductionDocument> LoadAsync(Guid p, CancellationToken ct = default) => inner.LoadAsync(p, ct);
     public Task<ProductionDocument> InitializeAsync(Guid p, CancellationToken ct = default) => inner.InitializeAsync(p, ct);
+    public Task<ProductionDocument> SavePreparedAsync(Guid p, ProductionComposition c, long productionRevision, long shotsRevision, bool reviewed, CancellationToken ct = default)
+        => inner.SavePreparedAsync(p, c, productionRevision, shotsRevision, reviewed, ct);
     public async Task<ProductionDocument> SaveAsync(Guid p, ProductionComposition c, long v, CancellationToken ct = default)
     {
         if (Failures.GetValueOrDefault(p)) throw new WorkspaceStoreException("Fixture storage unavailable");

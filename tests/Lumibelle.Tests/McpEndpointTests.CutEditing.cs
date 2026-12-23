@@ -6,7 +6,7 @@ namespace Lumibelle.Tests;
 
 public sealed partial class McpEndpointTests
 {
-    private async Task<ShotTake> PublishCutEndpointTakeAsync(Guid project, Shot shot)
+    private async Task<ShotTake> PublishCutEndpointTakeAsync(Guid project, Shot shot, ShotTake? source = null)
     {
         var shots = _app.Services.GetRequiredService<IShotStore>();
         var run = Guid.NewGuid();
@@ -18,8 +18,53 @@ public sealed partial class McpEndpointTests
         var take = new ShotTake { ShotId = shot.Id, RunId = run, Candidate = 1, Width = 64, Height = 64,
             Frames = Enumerable.Range(0,24).Select(i => new ShotFrame(i,archive,1) { ArchiveFrameIndex = i }).ToList(),
             Snapshot = new(project,1,shot.Copy(),"Prompt","fingerprint","http://mock",new(),64,64,24) };
+        if (source != null)
+            take.Snapshot = take.Snapshot with { MotionReference = new(source.Id, Guid.NewGuid(),
+                new(Guid.NewGuid(), new string('A',64), 100, 64, 64, 24, 24, 1, true), 24, 24, "Prompt", "Keep timing.") };
         await shots.PublishTakeAsync(project,take,stage,Ct);
         return take;
+    }
+
+    [Fact]
+    public async Task ExactCutLinksPreserveRepeatedUsesAndHiddenPictureRangesAcrossSaveAndRestore()
+    {
+        var (project, shot) = await ProjectWithShotAsync();
+        var a = await PublishCutEndpointTakeAsync(project, shot);
+        var b = await PublishCutEndpointTakeAsync(project, shot);
+        var refinedA = await PublishCutEndpointTakeAsync(project, shot, a);
+        var refinedB = await PublishCutEndpointTakeAsync(project, shot, b);
+        var cuts = _app.Services.GetRequiredService<ICutStore>();
+        var first = CutClip.From(shot, a) with { StartFrame = 5, EndFrameExclusive = 17,
+            Inserts = [new(b.Id, 0, 3, 0), new(b.Id, 4, 9, 8)] };
+        var repeat = first with { Id = Guid.NewGuid(), StartFrame = 1, Inserts = null };
+        var cut = await cuts.SaveAsync(project, [first, repeat], 0, Ct);
+        await using var client = await ConnectAsync(await EnableAsync(approval:true));
+        var options = await CallAsync(client, "get_cut_refinements", new { project });
+        var sources = options.GetProperty("sources");
+        Assert.Equal(2, sources.GetArrayLength());
+        Assert.Equal(refinedB.Id, sources[1].GetProperty("refinements")[0].GetProperty("target").GetGuid());
+        var pairs = new CutTakeLink[] { new(a.Id, refinedA.Id), new(b.Id, refinedB.Id) };
+        async Task Rejected(long revision, params CutTakeLink[] links)
+        {
+            var r = await client.CallToolAsync("apply_cut_refinements", new Dictionary<string,object?> {
+                ["project"] = project, ["expected_revision"] = revision, ["refinements"] = links }, cancellationToken:Ct);
+            Assert.True(r.IsError);
+        }
+        await Rejected(cut.Revision, new CutTakeLink(a.Id, refinedB.Id));
+        await Rejected(cut.Revision, pairs[0], pairs[0]);
+        await CallAsync(client, "apply_cut_refinements", new { project, expected_revision = cut.Revision, refinements = pairs });
+        var updated = await cuts.LoadAsync(project, Ct);
+        Assert.Equal(first.Id, updated.Clips[0].Id);
+        Assert.Equal((5,17), (updated.Clips[0].StartFrame, updated.Clips[0].EndFrameExclusive));
+        Assert.Equal((repeat.Id,1), (updated.Clips[1].Id, updated.Clips[1].StartFrame));
+        Assert.All(updated.Clips, c => Assert.Equal(refinedA.Id, c.TakeId));
+        Assert.Equal(first.Inserts.Select(i => i with { TakeId = refinedB.Id }), updated.Clips[0].Inserts);
+        await Rejected(cut.Revision, new CutTakeLink(refinedA.Id, a.Id));
+        await CallAsync(client, "apply_cut_refinements", new { project, expected_revision = updated.Revision,
+            refinements = pairs.Select(l => new CutTakeLink(l.Target, l.Source)).ToArray() });
+        var restored = await cuts.LoadAsync(project, Ct);
+        Assert.Equal(first.Inserts, restored.Clips[0].Inserts);
+        Assert.All(restored.Clips, c => Assert.Equal(a.Id, c.TakeId));
     }
 
     [Fact]

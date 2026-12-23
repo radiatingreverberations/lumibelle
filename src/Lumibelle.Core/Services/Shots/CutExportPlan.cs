@@ -5,8 +5,11 @@ using lumibelle.Services.Story;
 
 namespace lumibelle.Services.Shots;
 
+public sealed record CutPicture(string Source, int Start, int End);
+
 public sealed record CutExportSegment(string Source, int StartFrame, int EndFrameExclusive, double Fps)
 {
+    public IReadOnlyList<CutPicture> Pictures { get; init; } = [];
     public double Start => StartFrame / Fps;
     public double Duration => (EndFrameExclusive - StartFrame) / Fps;
     internal IReadOnlyList<ShotDialogue> Dialogue { get; init; } = [];
@@ -45,13 +48,35 @@ public sealed record CutExportPlan(IReadOnlyList<string> Arguments, long Frames,
         var hasAudio = segments.Any(s => sources[s.Source].HasAudio);
         var filter = new StringBuilder();
         long totalFrames = 0;
+        var inputs = segments.Select(s => s.Source).ToList();
         for (var i = 0; i < segments.Count; i++)
         {
             var segment = segments[i];
             var frames = segment.RenderedFrames(fps);
             totalFrames = checked(totalFrames + frames);
             var duration = frames / fps;
-            filter.Append($"[{i}:v:0]trim=start_frame={segment.StartFrame}:end_frame={segment.EndFrameExclusive}," +
+            if (segment.Pictures.Count == 0)
+                filter.Append($"[{i}:v:0]trim=start_frame={segment.StartFrame}:end_frame={segment.EndFrameExclusive},");
+            else
+            {
+                if (segment.Pictures.Sum(p => (long)p.End - p.Start) != segment.EndFrameExclusive - segment.StartFrame)
+                    throw new WorkspaceStoreException("Picture duration differs from the original clip.");
+                var parts = new StringBuilder();
+                foreach (var picture in segment.Pictures)
+                {
+                    if (!sources.TryGetValue(picture.Source,out var media) || Math.Abs(media.Fps - segment.Fps) > .001 ||
+                        picture.Start < 0 || picture.End <= picture.Start || picture.End > media.Frames)
+                        throw new WorkspaceStoreException("An insert is outside its source or uses another frame rate.");
+                    var n = inputs.Count;
+                    inputs.Add(picture.Source);
+                    filter.Append($"[{n}:v:0]trim=start_frame={picture.Start}:end_frame={picture.End},setpts=PTS-STARTPTS," +
+                        $"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2," +
+                        $"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,settb=AVTB[p{n}];");
+                    parts.Append($"[p{n}]");
+                }
+                filter.Append(parts).Append($"concat=n={segment.Pictures.Count}:v=1:a=0,setpts=N/({N(segment.Fps)}*TB),");
+            }
+            filter.Append(
                 $"setpts=PTS-STARTPTS,fps=fps={N(fps)}:start_time=0," +
                 $"tpad=stop_mode=clone:stop_duration={N(1 / fps)},trim=end_frame={frames}," +
                 $"scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2," +
@@ -77,7 +102,7 @@ public sealed record CutExportPlan(IReadOnlyList<string> Arguments, long Frames,
         if (burnIn) filter.Append($";[joinedv]{subtitles!.BurnInFilter}[outv]");
 
         var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-filter_complex_threads", "1" };
-        foreach (var segment in segments) args.AddRange(["-i", segment.Source]);
+        foreach (var input in inputs) args.AddRange(["-i", input]);
         if (selectable) args.AddRange(["-i", subtitles!.File]);
         var filterText = filter.ToString();
         // ProcessStartInfo still uses Windows' command-line length limit even when the
@@ -88,7 +113,7 @@ public sealed record CutExportPlan(IReadOnlyList<string> Arguments, long Frames,
         if (hasAudio) args.AddRange(["-map", "[outa]", "-c:a", "aac", "-b:a", "192k"]);
         else args.Add("-an");
         if (selectable)
-            args.AddRange(["-map", $"{segments.Count}:s:0", "-c:s", "mov_text", "-metadata:s:s:0", $"language={subtitles!.Language}",
+            args.AddRange(["-map", $"{inputs.Count}:s:0", "-c:s", "mov_text", "-metadata:s:s:0", $"language={subtitles!.Language}",
                 "-disposition:s:0", "default"]);
         args.AddRange(["-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p",
             "-r", N(fps), "-fps_mode", "cfr", "-t", N(totalFrames / fps), "-map_metadata", "-1", "-movflags", "+faststart", target]);

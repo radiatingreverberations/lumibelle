@@ -5,7 +5,13 @@ using lumibelle.Services.AI;
 
 namespace lumibelle.Services.Assets;
 
-public sealed class ComfyFluxKleinImages(IHttpClientFactory clients, TimeProvider clock, IComfyExecutionMonitor monitor)
+public interface IContinuityImageEditor
+{
+    Task<byte[]> CleanFrameAsync(AiSettings settings, FrameCleanupRecipe recipe, string instructions,
+        byte[] source, int width, int height, CancellationToken ct);
+}
+
+public sealed class ComfyFluxKleinImages(IHttpClientFactory clients, TimeProvider clock, IComfyExecutionMonitor monitor) : IContinuityImageEditor
 {
     public const int MaximumReferences = 8;
     internal const string OutputNode = "14";
@@ -51,7 +57,8 @@ public sealed class ComfyFluxKleinImages(IHttpClientFactory clients, TimeProvide
         var encoders = Options(catalog, "CLIPLoader", "clip_name").Where(IsEncoder).Select(name => new AiModel(name, name)).ToArray();
         var vaes = Options(catalog, "VAELoader", "vae_name").Where(IsVae).Select(name => new AiModel(name, name)).ToArray();
         // Check the inputs we actually submit, including optional reference latents and newer node contracts.
-        var graph = JsonSerializer.SerializeToElement(BuildWorkflow(settings, "check", 1, 1024, 1024, editing ? ["check"] : []));
+        var upload = editing && !catalog.TryGetProperty("ETN_LoadImageBase64",out _) && catalog.TryGetProperty("LoadImage",out _);
+        var graph = JsonSerializer.SerializeToElement(BuildWorkflow(settings, "check", 1, 1024, 1024, editing ? ["check"] : [],uploaded:upload));
         var missing = new List<string>();
         foreach (var node in graph.GetProperty("prompt").EnumerateObject())
         {
@@ -69,7 +76,7 @@ public sealed class ComfyFluxKleinImages(IHttpClientFactory clients, TimeProvide
         if (!vaes.Any(model => model.Id == settings.FluxKleinVae)) absent.Add(settings.FluxKleinVae);
         return new(absent.Count == 0, absent.Count == 0
             ? $"FLUX.2 Klein 9B KV {(editing ? "multi-reference editing" : "image creation")} is ready."
-            : $"Configured Klein KV files are missing or incompatible: {string.Join(", ", absent)}. Refresh and select the installed files.", models, encoders, vaes);
+            : $"Configured Klein KV files are missing or incompatible: {string.Join(", ", absent)}. Refresh and select the installed files.", models, encoders, vaes) { UploadReferences = upload };
     }
 
     public IAsyncEnumerable<ReferenceGenerationUpdate> GenerateAsync(ReferenceGenerationRequest request, AiSettings settings,
@@ -122,6 +129,9 @@ public sealed class ComfyFluxKleinImages(IHttpClientFactory clients, TimeProvide
             LoraStrength = 0, ReferenceBoost = 0, GroundingPixels = 0, FitMode = "reference-latent"
         };
         using var http = Client(settings);
+        if (check.UploadReferences)
+            for (var i = 0; i < encoded.Count; i++)
+                encoded[i] = await UploadAsync(http,Convert.FromBase64String(encoded[i]),timeout.Token);
         for (var candidate = 1; candidate <= count; candidate++)
         {
             if (cancellationToken.IsCancellationRequested) throw new AiCancellationException("Generation cancelled.", cancellationToken);
@@ -131,7 +141,7 @@ public sealed class ComfyFluxKleinImages(IHttpClientFactory clients, TimeProvide
             ComfyReferenceImageGenerator.ComfyOutput? output = null;
             GenerationProgress? progress = null;
             await foreach (var update in monitor.ExecuteAsync(http,
-                clientId => BuildWorkflow(settings, prompt.Trim(), seed, size.Width, size.Height, encoded, clientId, loras),
+                clientId => BuildWorkflow(settings, prompt.Trim(), seed, size.Width, size.Height, encoded, clientId, loras,check.UploadReferences),
                 ExecutionOptions, timeout.Token, cancellationToken))
             {
                 progress = update.Progress;
@@ -154,10 +164,45 @@ public sealed class ComfyFluxKleinImages(IHttpClientFactory clients, TimeProvide
         }
     }
 
+    internal static async Task<string> UploadAsync(HttpClient http, byte[] source, CancellationToken ct)
+    {
+        var name = "frame-" + RegionalImageEdits.Hash(source) + ".png";
+        using var body = new MultipartFormDataContent();
+        body.Add(new ByteArrayContent(source), "image", name);
+        body.Add(new StringContent("input"), "type");
+        body.Add(new StringContent("lumibelle"), "subfolder");
+        body.Add(new StringContent("true"), "overwrite");
+        using var response = await http.PostAsync("upload/image",body,ct);
+        response.EnsureSuccessStatusCode();
+        using var receipt = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        if (receipt.RootElement.GetProperty("name").GetString() != name || receipt.RootElement.GetProperty("subfolder").GetString() != "lumibelle")
+            throw new AiGenerationException("The continuity source upload was not confirmed.");
+        return "lumibelle/" + name;
+    }
+
+    // The video installation already supports uploaded pictures. Reuse its input transport
+    // for a local continuity edit, even when the optional tooling nodes aren't installed.
+    public async Task<byte[]> CleanFrameAsync(AiSettings settings, FrameCleanupRecipe recipe, string instructions,
+        byte[] source, int width, int height, CancellationToken ct)
+    {
+        settings = settings with { FluxKleinModel = recipe.Model, FluxKleinTextEncoder = recipe.Encoder, FluxKleinVae = recipe.Vae };
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(settings.ImageTimeoutSeconds));
+        using var http = Client(settings);
+        var filename = await UploadAsync(http,source,timeout.Token);
+        await foreach (var update in monitor.ExecuteAsync(http,
+            clientId => BuildWorkflow(settings,instructions,recipe.Seed,width,height,[filename],clientId,uploaded:true),
+            ExecutionOptions,timeout.Token,ct))
+            if (update.Complete && update.Job is { } job)
+                return await ComfyReferenceImageGenerator.DownloadHandledAsync(http,
+                    ComfyReferenceImageGenerator.ReadOutput(job,OutputNode),timeout,ct);
+        throw new AiGenerationException("No image returned for continuity cleanup.");
+    }
+
     // Flattened from Comfy-Org/workflow_templates: image_flux2_klein_9b_kv_image_edit.json.
     // Sources use in-memory tooling nodes; the author's chosen canvas replaces GetImageSize.
     public static object BuildWorkflow(AiSettings settings, string prompt, long seed, int width, int height,
-        IReadOnlyList<string> references, string? clientId = null, IReadOnlyList<AppliedLora>? loras = null)
+        IReadOnlyList<string> references, string? clientId = null, IReadOnlyList<AppliedLora>? loras = null, bool uploaded = false)
     {
         static object[] Link(string id) => [id, 0];
         static object Node(string type, object inputs) => new { class_type = type, inputs };
@@ -184,7 +229,7 @@ public sealed class ComfyFluxKleinImages(IHttpClientFactory clients, TimeProvide
             var id = 100 + i * 5;
             var load = id.ToString(); var scale = (id + 1).ToString(); var encode = (id + 2).ToString();
             var pos = (id + 3).ToString(); var neg = (id + 4).ToString();
-            nodes[load] = Node("ETN_LoadImageBase64", new { image = references[i] });
+            nodes[load] = Node(uploaded ? "LoadImage" : "ETN_LoadImageBase64", new { image = references[i] });
             nodes[scale] = Node("ImageScaleToTotalPixels", new { image = Link(load), upscale_method = "lanczos", megapixels = 1.0, resolution_steps = 1 });
             nodes[encode] = Node("VAEEncode", new { pixels = Link(scale), vae = Link("3") });
             nodes[pos] = Node("ReferenceLatent", new { conditioning = Link(positive), latent = Link(encode) });

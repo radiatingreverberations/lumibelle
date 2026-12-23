@@ -102,7 +102,8 @@ test('combined playback keeps selection, exact frame stepping, audio, pause, han
   await expect(player).toHaveAttribute('data-frame-index','47');
   await expect(player).toHaveAttribute('data-clip-id',cut.clips[1].id);
   await page.getByRole('button',{name:'Play from beginning',exact:true}).click();
-  await expect(player.locator('video')).toHaveCount(2);
+  await expect(player.locator('video:not(.cut-picture)')).toHaveCount(2);
+  await expect(player.locator('.cut-picture:not([hidden])')).toHaveCount(0);
   await page.getByRole('button',{name:'Pause',exact:true}).click();
   await expect(player).toHaveAttribute('data-playing','false');
   expect(await player.locator('video').evaluateAll(v=>v.every(x=>x.paused))).toBe(true);

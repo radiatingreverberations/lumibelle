@@ -131,8 +131,7 @@ public sealed partial class AiVideoJobCapture(IShotStore shots, IScriptStore scr
     {
         var document = await shots.LoadAsync(projectId, ct);
         var take = ShotCopy.Of(document.Takes.SingleOrDefault(t => t.Id == takeId) ?? throw new WorkspaceStoreException("The source take is unavailable. Restore it before refining."));
-        H3Presets.RequireAvailable(take.Snapshot);
-        if (take.RefinementPackage is null) throw new WorkspaceStoreException(TakeDisplay.NoLatents);
+        if (RefinementPolicy.SourceIssue(take) is { } sourceIssue) throw new WorkspaceStoreException(sourceIssue);
         AiVideoJobRequest source;
         if (take.RetainedSource is { } retained) source = new(2, take.RunId, take.Snapshot, ShotCopy.Of(retained.Inputs)) { Refinement = take.Refinement };
         else if (take.CopyRequest is { } copied) source = ShotCopy.Of(copied);

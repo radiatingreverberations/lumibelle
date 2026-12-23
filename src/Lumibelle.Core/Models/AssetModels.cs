@@ -359,7 +359,10 @@ public sealed record ComfyImageConfiguration(
     string Message,
     IReadOnlyList<AiModel> DiffusionModels,
     IReadOnlyList<AiModel> TextEncoders,
-    IReadOnlyList<AiModel> Vaes);
+    IReadOnlyList<AiModel> Vaes)
+{
+    internal bool UploadReferences { get; init; }
+}
 
 public sealed record ComfyImageEditConfiguration(
     bool Success,

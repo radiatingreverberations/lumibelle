@@ -54,6 +54,8 @@ public static class LumibelleServices
         services.AddSingleton<ComfyReferenceImageGenerator>();
         services.AddSingleton<ComfyReferenceImageEditor>();
         services.AddSingleton<ComfyFluxKleinImages>();
+        services.AddSingleton<IContinuityImageEditor>(provider => provider.GetRequiredService<ComfyFluxKleinImages>());
+        services.AddSingleton<ContinuityFrames>();
         services.AddSingleton<ComfyQwenImage21>();
         services.AddSingleton<ComfyMossImages>();
         services.AddSingleton<ComfyH3Images>();

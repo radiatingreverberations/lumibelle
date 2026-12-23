@@ -42,6 +42,20 @@ internal static class CutFixtures
             doc.Shots[0].SelectedTakeId = doc.Takes[0].Id;
             return await store.SaveAsync(id, doc.Shots, doc.Revision);
         });
+        app.MapPost("/fixtures/{id:guid}/cut-refinement/{takeId:guid}", async (Guid id, Guid takeId, IShotStore store, IVideoGenerator generator) =>
+        {
+            var doc = await store.LoadAsync(id);
+            var source = doc.Takes.Single(t => t.Id == takeId);
+            var media = new ReferenceVideoMedia(Guid.NewGuid(), new string('A', 64), 100, source.Width, source.Height,
+                source.FrameCount, source.Fps, source.FrameCount / source.Fps, true);
+            var snapshot = source.Snapshot with { MotionReference = new(takeId, Guid.NewGuid(), media,
+                source.FrameCount, source.Fps, source.Snapshot.Prompt, MotionReferencePolicy.DefaultInstructions) };
+            var run = new VideoRun { Snapshot = snapshot };
+            var path = Path.Combine(await store.RunDirectoryAsync(id, run.Id), "candidate");
+            var child = await generator.DownloadAsync(run, new() { Number = 3, Seed = 3 }, path, _ => Task.CompletedTask, CancellationToken.None);
+            await store.PublishTakeAsync(id, child, path);
+            return child.Id;
+        });
         app.MapPost("/fixtures/{id:guid}/cut-trash/{take:guid}", async (Guid id, Guid take, IShotStore store) =>
         {
             var doc = await store.LoadAsync(id);

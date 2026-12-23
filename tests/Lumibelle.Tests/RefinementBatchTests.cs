@@ -29,9 +29,11 @@ public sealed partial class ShotTests
         MockVideoGenerator Generator, AiVideoJobCapture Capture, AiReelCapture ReelCapture, FakeAiSettingsStore Settings, MotionMediaFake Media,
         FileRefinementBatchStore Store, Func<RefinementBatchWorkflow> Restart);
 
-    private RefinementFixture Refinement()
+    private RefinementFixture Refinement(IContinuityImageEditor? editor = null)
     {
         var f = Fixture(); var settings = new FakeAiSettingsStore(); var media = new MotionMediaFake();
+        if (editor != null)
+            f.Shots = new FileShotStore(f.Files, _clock, continuity: new ContinuityFrames(f.Files, settings, editor));
         var projects = new FakeProjectStore { Get = _ => Task.FromResult<ProjectInfo?>(f.Project) };
         var jobs = new FileAiJobStore(Path.Combine(_root, "refinement-jobs"), TimeProvider.System);
         var queue = new AiJobCoordinator(jobs, settings, [new IdleVideoHandler()], TimeProvider.System, NullLogger<AiJobCoordinator>.Instance);
@@ -286,6 +288,37 @@ public sealed partial class ShotTests
             resubmitted.Submission.Snapshot.Deserialize<AiVideoJobRequest>(AtomicJsonFile.Options)!.Snapshot.Prompt);
     }
 
+    [Theory]
+    [InlineData(AiJobRecovery.RetryOutput, true)]
+    [InlineData(AiJobRecovery.GenerateAgain, false)]
+    public async Task RetryFailedSeparatesRecoverableTransfersFromConfirmedRenderFailures(AiJobRecovery recovery, bool sameId)
+    {
+        var r = Refinement();
+        var workflow = r.Restart();
+        var batch = await workflow.CreateAsync(r.Project, Guid.NewGuid(), new(Guid.NewGuid(), "", true,
+            [await TakeEntry(r, "Signal")]), _ct);
+        var item = Assert.Single(batch.Items);
+        await workflow.PrepareAsync(r.Project, batch.Id, item.Id, _ct);
+        await workflow.AdvanceAsync(r.Project, _ct);
+        await r.Jobs.UpdateAsync(item.Id, job => job with { State = AiJobState.NeedsAttention,
+            Recovery = recovery, FinishedUtc = DateTimeOffset.UtcNow, Error = "Archive error" }, _ct);
+        await workflow.AdvanceAsync(r.Project, _ct);
+        workflow = r.Restart();
+        await workflow.RetryFailedAsync(r.Project, batch.Id, _ct);
+        var retry = Assert.Single(Run(await workflow.LoadAsync(r.Project, _ct), batch.Id).Items);
+        Assert.Equal(sameId, item.Id == retry.Id);
+        Assert.Equal(item.Options.Seed, retry.Options.Seed);
+        Assert.Equal(item.SourceId, retry.SourceId);
+        if (!sameId)
+        {
+            Assert.Equal(RefinementItemState.Preparing, retry.State);
+            await workflow.PrepareAsync(r.Project, batch.Id, retry.Id, _ct);
+            await workflow.AdvanceAsync(r.Project, _ct);
+        }
+        var pending = Assert.Single((await r.Jobs.ReadAsync(_ct)).Jobs, j => j.State == AiJobState.Waiting);
+        Assert.Equal(retry.Id, pending.Id);
+    }
+
     [Fact]
     public async Task ClipsRenderInBatchOrderAndFailedClipsAreRetriedTogetherInPlace()
     {
@@ -408,15 +441,71 @@ public sealed partial class ShotTests
             prepared.Submission.Snapshot.Deserialize<AiVideoJobRequest>(AtomicJsonFile.Options)!.Snapshot.Height));
     }
 
-    [Theory]
-    [InlineData(true)] [InlineData(false)]
-    public async Task ALaterClipWaitsForAndUsesTheRefinedFrameOfAnEarlierClip(bool earlierRenders)
+    private sealed class TrialEditor : IContinuityImageEditor
     {
-        var r = Refinement(); var workflow = r.Restart();
+        public int Calls { get; private set; }
+        public bool Available { get; set; } = true;
+        public Task<byte[]> CleanFrameAsync(AiSettings settings, FrameCleanupRecipe recipe, string instructions, byte[] source,
+            int width, int height, CancellationToken ct)
+        {
+            Calls++;
+            if (!Available) throw new AiGenerationException("Editor unavailable.");
+            using var png = new Image<SixLabors.ImageSharp.PixelFormats.Rgb24>(width, height, new(13, 14, 15));
+            using var output = new MemoryStream();
+            png.SaveAsPng(output);
+            return Task.FromResult(output.ToArray());
+        }
+    }
+
+    private static FramePreparation Cleanup() => new(FrameMode.Cleaned, null,
+        [new(false, false, true, .02, [new(.25, .25), new(.75, .75)])], "Remove person", 0, new("model", "encoder", "vae", long.MaxValue));
+
+    [Fact]
+    public async Task PreparedFramesAreSharedAcrossShotsAndRestartButNotDifferentRecipes()
+    {
+        var f = Fixture();
+        var editor = new TrialEditor();
+        ContinuityFrames Start() => new(f.Files, new FakeAiSettingsStore(), editor);
+        var frame = new ShotContinuityFrame(Guid.NewGuid(), Guid.NewGuid(), 3, "Lamp") { Preparation = Cleanup() };
+        using var source = new Image<SixLabors.ImageSharp.PixelFormats.Rgb24>(32, 32);
+        using var bytes = new MemoryStream();
+        source.SaveAsPng(bytes);
+        var inputs = bytes.ToArray();
+        var first = await Start().PrepareAsync(f.Project.Id, frame, inputs, _ct);
+        Assert.False(first.Reused);
+        var second = await Start().PrepareAsync(f.Project.Id, frame with { Id = Guid.NewGuid(), Name = "Another shot" }, inputs, _ct);
+        Assert.True(second.Reused);
+        Assert.Equal(first.Hash, second.Hash);
+        Assert.Equal(1, editor.Calls);
+        var changed = frame with { Preparation = Cleanup() with { Instructions = "Keep the red light" } };
+        Assert.False((await Start().PrepareAsync(f.Project.Id, changed, inputs, _ct)).Reused);
+        Assert.Equal(2, editor.Calls);
+        await Assert.ThrowsAsync<WorkspaceStoreException>(() => Start().PrepareAsync(f.Project.Id,
+            frame with { Preparation = Cleanup() with { ResultHash = "mismatch" } }, inputs, _ct));
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, true, false)]
+    [InlineData(false, true, false)]
+    public async Task ALaterClipWaitsForAndUsesTheRefinedFrameOfAnEarlierClip(bool earlierRenders, bool cleanup, bool editorAvailable)
+    {
+        var editor = new TrialEditor();
+        var r = Refinement(editor); var workflow = r.Restart();
         var opening = await RefinableTake(r, "Black, then upright");
         // The later shot's draft referenced the earlier draft's last frame.
         var later = Ready() with { Title = "Weight on the bed", Duration = 5 };
         later.ShotFrames = [new(Guid.NewGuid(), opening.Id, opening.FrameCount - 1, "Black, then upright · last frame")];
+        string? draftHash = null;
+        if (cleanup)
+        {
+            var inputFrame = later.ShotFrames[0] with { Preparation = Cleanup() };
+            draftHash = (await lumibelle.Services.Production.ProductionInputs.PreparedAsync(r.Project, inputFrame, r.Shots, _ct)).Hash;
+            later.ShotFrames[0] = inputFrame with { Preparation = Cleanup() with { ResultHash = draftHash } };
+            editor.Available = editorAvailable;
+        }
         var doc = await r.Shots.LoadAsync(r.Project, _ct);
         await r.Shots.SaveAsync(r.Project, [.. doc.Shots, later], doc.Revision, ct: _ct);
         var laterTake = (await AddTake(r.Project, r.Shots, later)).Takes.Single(t => t.ShotId == later.Id);
@@ -460,7 +549,40 @@ public sealed partial class ShotTests
         var prepared = Run(await workflow.LoadAsync(r.Project, _ct), batch.Id).Items[0];
         Assert.Equal(RefinementItemState.Ready, prepared.State); Assert.Null(prepared.WaitingForItemId); Assert.Null(prepared.Notice);
         var frame = Assert.Single(prepared.Submission!.Snapshot.Deserialize<AiVideoJobRequest>(AtomicJsonFile.Options)!.Snapshot.Shot.ShotFrames);
-        if (earlierRenders)
+        if (cleanup)
+        {
+            Assert.Equal(FrameMode.Cleaned, frame.Preparation!.Mode);
+            Assert.Equal(long.MaxValue, frame.Preparation.Recipe!.Seed);
+            Assert.Equal(earlierRenders ? 2 : 1, editor.Calls);
+            if (earlierRenders && editorAvailable)
+            {
+                Assert.Equal(refined, frame.TakeId);
+                Assert.NotEqual(draftHash, frame.Preparation.ResultHash);
+                Assert.Contains(prepared.Adjustments, a => a.Contains(frame.Preparation.ResultHash!));
+
+                // A failed remote render retries from the frozen upgraded reference, including its provenance.
+                await workflow.AdvanceAsync(r.Project, _ct);
+                await r.Jobs.UpdateAsync(prepared.Id, job => job with { State = AiJobState.NeedsAttention,
+                    Recovery = AiJobRecovery.GenerateAgain, FinishedUtc = DateTimeOffset.UtcNow }, _ct);
+                await workflow.AdvanceAsync(r.Project, _ct);
+                workflow = r.Restart();
+                await workflow.RetryFailedAsync(r.Project, batch.Id, _ct);
+                var retry = Run(await workflow.LoadAsync(r.Project, _ct), batch.Id).Items[0];
+                await workflow.PrepareAsync(r.Project, batch.Id, retry.Id, _ct);
+                var repeated = Run(await workflow.LoadAsync(r.Project, _ct), batch.Id).Items[0];
+                Assert.Equal(RefinementItemState.Ready, repeated.State);
+                Assert.Equal(prepared.Adjustments, repeated.Adjustments);
+                Assert.Equal(2, editor.Calls);
+            }
+            else
+            {
+                Assert.Equal(opening.Id, frame.TakeId);
+                Assert.Equal(draftHash, frame.Preparation.ResultHash);
+                Assert.Contains(prepared.Adjustments, a => a.Contains("draft"));
+                if (earlierRenders) Assert.Contains(prepared.Adjustments, a => a.Contains("Editor unavailable"));
+            }
+        }
+        else if (earlierRenders)
         {
             var take = (await r.Shots.LoadAsync(r.Project, _ct)).Takes.Single(t => t.Id == refined);
             Assert.Equal((refined!.Value, take.FrameCount - 1), (frame.TakeId, frame.Frame));

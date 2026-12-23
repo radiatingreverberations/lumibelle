@@ -9,9 +9,11 @@ namespace lumibelle.Services.Shots;
 public static class MotionReferencePolicy
 {
     public const string Profile = "h3-motion-reference-v1";
-    public const string DefaultInstructions = "Use this clip as a guide to blocking, action order, timing, character positioning and camera movement. " +
-        "Keep identity, clothing, props and style from the other references and the authored scene. Generate the authored dialogue and sound anew, " +
-        "with synchronized lip movements. Do not copy the draft's soundtrack or visual defects.";
+    public const string DefaultInstructions = "Reproduce this exact shot at higher detail. Match the first and last frames, framing, eyelines, " +
+        "poses and camera path. Keep a stationary camera perfectly still. Match every action, pause and reaction at the same moment. " +
+        "Preserve the room layout, lighting and object states. Use the other references for identity, wardrobe and style. " +
+        "Regenerate the authored dialogue and sound in sync with the visible mouth movements and actions. Keep silent mouths still. " +
+        "No added action, cuts, camera moves or background music.";
 
     public static string? Issue(ShotTake take) => take.Fps != 24 || take.FrameCount / take.Fps is < 2 or > ReferenceVideos.MaximumSeconds
         ? "Choose a visible clip lasting 2–15 seconds. Trim a longer take first."

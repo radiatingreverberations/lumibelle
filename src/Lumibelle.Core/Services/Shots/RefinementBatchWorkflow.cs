@@ -63,7 +63,7 @@ public sealed partial class RefinementBatchWorkflow(FileRefinementBatchStore sto
         }
         var run = new RefinementBatch { Id = request.BatchId, TabId = tab, CreatedUtc = clock.GetUtcNow(), Items = items,
             Name = string.IsNullOrWhiteSpace(request.Name) ? $"Refine {items.Count} clip{(items.Count == 1 ? "" : "s")}" : request.Name.Trim(),
-            State = request.StartNow ? RefinementBatchState.Running : RefinementBatchState.Held, UseRefinedFrames = request.UseRefinedFrames };
+            State = request.StartNow ? RefinementBatchState.Running : RefinementBatchState.Held, UseRefinedFrames = request.UseRefinedFrames, RequestFingerprint = request.RequestFingerprint };
         var saved = await store.UpdateAsync(project, doc => Task.FromResult(doc.Runs.Any(r => r.Id == run.Id) ? doc : doc with { Runs = [.. doc.Runs, run] }), ct);
         return saved.Runs.Single(r => r.Id == request.BatchId);
     }
@@ -136,7 +136,9 @@ public sealed partial class RefinementBatchWorkflow(FileRefinementBatchStore sto
             if (current?.Items.SingleOrDefault(i => i.Id == itemId) is not { State: RefinementItemState.Preparing } latest) return Task.FromResult(doc);
             latest = submission is null ? latest with { State = RefinementItemState.Failed, Error = error, WaitingForItemId = null, Notice = null }
                 : latest with { State = RefinementItemState.Ready, Submission = submission, Error = null, WaitingForItemId = null, Notice = null,
-                    Options = frames.Options, Adjustments = frames.Adjustments };
+                    // A fresh retry may already reference the upgraded take. In that case
+                    // resolution has nothing to replace, but its original provenance still applies.
+                    Options = frames.Options, Adjustments = frames.Adjustments.Count == 0 ? latest.Adjustments : frames.Adjustments };
             return Task.FromResult(FileRefinementBatchStore.Replace(doc, FileRefinementBatchStore.Replace(current, latest)));
         }, ct);
     }
@@ -229,8 +231,8 @@ public sealed partial class RefinementBatchWorkflow(FileRefinementBatchStore sto
             await queue.CancelAsync(item.Id, ct);
     }
 
-    // Retries reuse the frozen settings and seed. A request that needs attention is requeued as saved;
-    // a cancelled one is prepared again from the secured guide under a new job ID. Changing settings needs a new request.
+    // Reuse a resumable request. A confirmed terminal failure or cancellation needs a fresh
+    // job ID, with the same secured guide, frozen settings and seed.
     public async Task RetryAsync(Guid project, Guid batch, Guid itemId, CancellationToken ct = default)
     {
         // A retry after restoring a model file must discover the restored file immediately.
@@ -261,8 +263,11 @@ public sealed partial class RefinementBatchWorkflow(FileRefinementBatchStore sto
             var failed = View(run, queued).Where(v => v.Stage is RefinementItemStage.Failed or RefinementItemStage.NeedsAttention && v.Job?.RemoteUnconfirmed != true)
                 .Select(v => v.Item.Id).ToHashSet();
             var items = run.Items.Select(i => failed.Contains(i.Id) && Retried(i, queued.SingleOrDefault(j => j.Id == i.Id)) is { } retried ? retried : i).ToArray();
-            requeue.AddRange(items.Where(i => failed.Contains(i.Id) && i.State == RefinementItemState.Submitted).Select(i => i.Id));
-            if (items.SequenceEqual(run.Items)) throw new WorkspaceStoreException("This batch has no failed clips to retry.");
+            requeue.AddRange(items.Where(i => failed.Contains(i.Id) && i.State == RefinementItemState.Submitted &&
+                queued.Any(j => j.Id == i.Id && j.CanRetryCaptured)).Select(i => i.Id));
+            // A submitted job awaiting a retry keeps the original item and request identity.
+            if (requeue.Count == 0 && items.SequenceEqual(run.Items))
+                throw new WorkspaceStoreException("This batch has no failed clips to retry.");
             return Task.FromResult(run with { Items = items, State = run.State == RefinementBatchState.Finished ? RefinementBatchState.Running : run.State });
         }, ct);
         foreach (var id in requeue) await queue.ResumeAsync(id, ct);
@@ -280,7 +285,9 @@ public sealed partial class RefinementBatchWorkflow(FileRefinementBatchStore sto
             RefinementItemState.Submitted when job is null && item.ResultId is null => fresh,
             RefinementItemState.Cancelled when item.Submission is null => item with { State = RefinementItemState.Preparing, Error = null },
             RefinementItemState.Cancelled => item with { State = RefinementItemState.Ready, Error = null },
-            RefinementItemState.Submitted when job is { State: AiJobState.NeedsAttention, CancelRequested: false, RemoteUnconfirmed: false } => item,
+            RefinementItemState.Submitted when job?.CanRetryCaptured == true => item,
+            RefinementItemState.Submitted when job is { State: AiJobState.NeedsAttention, CancelRequested: false, RemoteUnconfirmed: false,
+                Recovery: AiJobRecovery.GenerateAgain or AiJobRecovery.None } && item.ResultId is null => fresh,
             RefinementItemState.Submitted when job is { State: AiJobState.Cancelled, RemoteUnconfirmed: false } && item.ResultId is null => fresh,
             _ => null
         };

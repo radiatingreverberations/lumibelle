@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Text.Json;
 using lumibelle.Models;
 using lumibelle.Services.AI;
@@ -14,7 +15,7 @@ public sealed class ReviewActionTools(ReviewQueries queries, ReviewActions actio
 {
     private const string Project = "The project's id or exact name.";
     private const string Kinds = "SetPrompt, MarkPromptReviewed, SetVoice, AddPicture, ReplacePicture, RemovePicture, RemoveReel, AddShotFrame, RemoveShotFrame, SetDuration";
-    public static readonly HashSet<string> Writes = ["edit_shot", "select_take", "trim_take", "generate_takes", "edit_image", "select_image", "save_reference_image", "update_cut", "remove_cut_clip", "cancel_request", "pause_queue", "resume_queue", "resume_request"];
+    public static readonly HashSet<string> Writes = ["create_project", "update_project", "save_source", "save_outline", "save_script", "save_asset", "generate_images", "refine_batch", "control_refinement", "prepare_frame", "save_cut", "apply_cut_refinements", "save_coverage", "save_environment_views", "prepare_shot", "save_scene", "save_reel", "generate_reel", "save_keyframes", "extract_voice", "set_default_voice", "edit_shot", "select_take", "trim_take", "generate_takes", "edit_image", "select_image", "save_reference_image", "update_cut", "remove_cut_clip", "cancel_request", "pause_queue", "resume_queue", "resume_request"];
     public const string Off = "Library editing through MCP is turned off. Enable Allow editing this library through MCP under AI settings > Connections > Agent access.";
     public sealed record PromptEdit(string Old, string New);
     public sealed record ImageReference(string Asset, string Image);
@@ -60,12 +61,17 @@ public sealed class ReviewActionTools(ReviewQueries queries, ReviewActions actio
     });
 
     [McpServerTool(Name = "generate_takes", Destructive = true, OpenWorld = false), Description("Queues one to four video takes using the studio capture and AI queue. Ask for GPU spend unless the director's instruction already authorizes these takes. Supply expected_version from get_shot, exact setup from list_video_options, and a new request_id UUID. Reuse identical arguments and request_id after a lost reply. It returns the same job across retries and reconnects. Returns footage seconds and job ID. Takes remain unselected.")]
-    public Task<string> GenerateTakes(string project, string shot, string request_id, long expected_version, int takes = 1, string? setup = null, string? preset = null, string resolution = "Quick", CancellationToken ct = default) => Guard(async () =>
+    public Task<string> GenerateTakes(string project, string shot, string request_id, long expected_version, int takes = 1, string? setup = null, string? preset = null, string resolution = "Quick",
+        [Description("Optional first seed as a decimal string, 0 to 9223372036854775807. Subsequent takes use consecutive seeds. Overrides the setup only for this request.")] string? seed = null,
+        CancellationToken ct = default) => Guard(async () =>
     {
+        long? firstSeed = null;
+        if (seed is not null)
+            firstSeed = ReviewGeneration.ParseSeed(seed);
         var snapshot = await queries.SnapshotAsync(project, ct);
         var action = new ReviewStepProposal(ReviewStepKind.GenerateTakes, ReviewQueries.Shot(snapshot, shot).Id, "Direct MCP generation")
         {
-            Takes = takes, Setup = setup, Preset = preset,
+            Takes = takes, Setup = setup, Preset = preset, Seed = firstSeed,
             Resolution = Enum.TryParse<VideoResolution>(resolution, true, out var size) && Enum.IsDefined(size) ? size : throw new WorkspaceStoreException("Choose a resolution from list_video_options.")
         };
         var job = await actions.GenerateAsync(snapshot, action, expected_version, Id(request_id), ct);
@@ -94,7 +100,7 @@ public sealed class ReviewActionTools(ReviewQueries queries, ReviewActions actio
         return Text(new { asset, image, kept = true });
     });
 
-    [McpServerTool(Name = "update_cut", Destructive = true, OpenWorld = false), Description("Points existing saved clips at the selected takes. Keeps current clip order, intentional omissions and unchanged-take trims. A replacement uses the new take's full range. Set add_missing=true only to assemble missing selected shots in shot-list order, or restore an omitted selected shot. Supply expected_revision from get_cut and inspect the resulting ranges before export.")]
+    [McpServerTool(Name = "update_cut", Destructive = true, OpenWorld = false), Description("Points existing saved clips at the selected takes. Keeps current clip order, intentional omissions and unchanged-take trims. Direct refinements keep trims and inserts. Unrelated replacements use the full range. Use apply_cut_refinements to include picture sources. Set add_missing=true only to assemble missing selected shots in shot-list order, or restore an omitted selected shot. Supply expected_revision from get_cut and inspect the resulting ranges before export.")]
     public Task<string> UpdateCut(string project, long expected_revision, bool add_missing = false, CancellationToken ct = default) => Guard(async () =>
     {
         var snapshot = await queries.SnapshotAsync(project, ct);
@@ -110,7 +116,7 @@ public sealed class ReviewActionTools(ReviewQueries queries, ReviewActions actio
         return Text(ReviewQueries.Cut(await queries.SnapshotAsync(project, ct)));
     });
 
-    [McpServerTool(Name = "get_request", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Reads a submitted AI request after queueing or reconnecting, including state, progress, failure and produced take/image IDs. Project ownership is checked.")]
+    [McpServerTool(Name = "get_request", ReadOnly = true, Idempotent = true, OpenWorld = false), Description("Reads state, progress, failure and produced IDs. Video requests include captured settings, exact candidate seedText, prompt SHA-256 and ordered input hashes. Project ownership is checked.")]
     public Task<string> GetRequest(string project, string request, CancellationToken ct = default) => Guard(async () => Text(await RequestAsync((await queries.ProjectAsync(project, ct)).Id, Id(request), ct)));
 
     [McpServerTool(Name = "wait_for_request", ReadOnly = true, OpenWorld = false), Description("Waits up to 45 seconds for a request version to change or reach a terminal state. Pass version from get_request as after_version. Returns immediately if that change happened between calls.")]
@@ -134,8 +140,20 @@ public sealed class ReviewActionTools(ReviewQueries queries, ReviewActions actio
         var job = await HeaderAsync(project, id, ct);
         var snapshot = await queries.SnapshotAsync(project.ToString(), ct);
         var payload = await store.ReadSnapshotAsync(job, ct);
-        return new { id = job.Id, version = job.Version, state = job.State.ToString(), error = job.Error, progress = await jobs.ReadProgressAsync(id, ct),
-            footageSeconds = job.Kind == AiJobKind.Video && payload.TryGetProperty("snapshot", out _) ? payload.Deserialize<AiVideoJobRequest>(AtomicJsonFile.Options)!.Snapshot.FrameCount / 24d * (job.Batch?.Candidates.Count ?? 1) : (double?)null,
+        var video = job.Kind is AiJobKind.Video or AiJobKind.ReelVideo && payload.TryGetProperty("snapshot", out _)
+            ? payload.Deserialize<AiVideoJobRequest>(AtomicJsonFile.Options) : null;
+        var image = job.Kind is AiJobKind.ImageCreate or AiJobKind.ImageEdit && payload.TryGetProperty("settings",out _)
+            ? payload.Deserialize<AiImageJobRequest>(AtomicJsonFile.Options) : null;
+        return new { id = job.Id, version = job.Version, job.CreatedUtc, job.StartedUtc, job.FinishedUtc, state = job.State.ToString(), recovery = job.Recovery.ToString(), job.CanRetryCaptured, error = job.Error, progress = await jobs.ReadProgressAsync(id, ct),
+            footageSeconds = video?.Snapshot.FrameCount / 24d * (job.Batch?.Candidates.Count ?? 1),
+            imageGeneration = image == null ? null : new { workflow = image.Workflow.ToString(), image.Profile, image.AspectRatio,
+                resolution = image.Create?.Resolution ?? image.Edit?.Resolution,
+                promptSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(image.Prompt))),
+                inputs = image.Inputs.Select((i,n) => new { position = n + 1, i.Reference, i.Crop,
+                    sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(i.Png)) }) },
+            generation = video is null ? null : ReviewGeneration.Request(video, job.Batch),
+            reels = snapshot.Assets.Reels.Where(r => r.Generation?.JobId == id).Select(r => new { r.Id, r.Name, r.Media }).ToArray(),
+            candidates = job.Batch?.Candidates.Select(c => new { c.Number, seed = c.Seed.ToString(CultureInfo.InvariantCulture) }),
             takes = snapshot.Shots.Takes.Where(t => t.AiJobId == id).Select(t => new { id = t.Id, shotId = t.ShotId, frames = t.FrameCount }).ToArray(),
             images = snapshot.Assets.Assets.SelectMany(a => a.Images.Where(i => i.Generation?.AiJobId == id).Select(i => new { asset = a.Id, image = i.Id, pendingReview = i.PendingReview })).ToArray() };
     }

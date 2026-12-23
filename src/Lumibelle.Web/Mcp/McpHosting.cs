@@ -28,6 +28,7 @@ public static class McpHosting
     public static IServiceCollection AddLumibelleMcp(this IServiceCollection services)
     {
         services.AddSingleton<McpActivity>();
+        services.AddSingleton<ReviewLinks>();
         services.AddMcpServer(options =>
             {
                 options.ServerInfo = new() { Name = "lumibelle", Title = "Lumibelle", Version = typeof(McpHosting).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0" };
@@ -36,6 +37,11 @@ public static class McpHosting
             // No session to keep: each request stands alone, and the server never calls the client back.
             .WithHttpTransport(options => options.Stateless = true)
             .WithTools<ReviewReadTools>()
+            .WithTools<AuthoringTools>()
+            .WithTools<RefinementTools>()
+            .WithTools<FrameTools>()
+            .WithTools<CoverageTools>()
+            .WithTools<ReelTools>()
             .WithTools<ReviewExportTools>()
             .WithTools<ReviewActionTools>()
             .WithTools<ReviewReferenceTools>()
@@ -93,6 +99,7 @@ public static class McpHosting
             await next(http);
         }));
         app.MapMcp(Path);
+        ReviewLinks.Map(app);
     }
 
     private static async Task<bool> EditingAllowed(IServiceProvider? services, CancellationToken ct) =>
@@ -114,6 +121,7 @@ public static class McpHosting
         try { return await body(); }
         catch (WorkspaceConflictException) { throw new McpException("The project changed while this was read. Call the tool again."); }
         catch (WorkspaceStoreException e) { throw new McpException(e.Message); }
+        catch (System.ComponentModel.DataAnnotations.ValidationException e) { throw new McpException(e.Message); }
         catch (AiGenerationException e) { throw new McpException(e.Message); }
     }
 

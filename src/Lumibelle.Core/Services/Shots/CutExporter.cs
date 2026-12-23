@@ -32,6 +32,7 @@ public sealed record CutExportRange(int First, int Last)
 {
     /// <summary>Original cut positions to leave out of a temporary editorial preview.</summary>
     public IReadOnlyList<int> OmittedClips { get; init; } = Array.Empty<int>();
+    public IReadOnlyList<CutTakeLink> Refinements { get; init; } = [];
     public bool Covers(int count) => First == 0 && Last == count - 1;
     public string Label => First == Last ? $"clip {First + 1}" : $"clips {First + 1}–{Last + 1}";
 }
@@ -157,6 +158,8 @@ public sealed class CutExporter(ProjectFiles files, ICutStore cuts, IShotStore s
         if (replacements.Any(r => omitted.Contains(r.Clip)))
             throw new WorkspaceStoreException("A preview clip cannot be both replaced and omitted.");
         var document = await shots.LoadAsync(projectId, ct).ConfigureAwait(false);
+        if (range?.Refinements.Count > 0)
+            cut.Clips = CutRefinements.Apply(cut, document, range.Refinements);
         if (replacements.Select(r => r.Clip).Distinct().Count() != replacements.Count)
             throw new WorkspaceStoreException("Name each preview clip only once.");
         foreach (var replacement in replacements)
@@ -167,10 +170,14 @@ public sealed class CutExporter(ProjectFiles files, ICutStore cuts, IShotStore s
             var original = cut.Clips[replacement.Clip];
             var candidate = document.Takes.SingleOrDefault(t => t.Id == replacement.TakeId && t.ShotId == original.ShotId)
                 ?? throw new WorkspaceStoreException("A preview candidate must be an available take of the clip's shot.");
-            var start = replacement.StartFrame ?? 0;
-            var end = replacement.EndFrameExclusive ?? candidate.FrameCount;
+            var linked = CutRefinements.Matches(document.Takes.FirstOrDefault(t => t.Id == original.TakeId), candidate)
+                || (original.TakeId == candidate.Id && range?.Refinements.Any(l => l.Target == candidate.Id) == true);
+            var start = replacement.StartFrame ?? (linked ? original.StartFrame : 0);
+            var end = replacement.EndFrameExclusive ?? (linked ? original.EndFrameExclusive : candidate.FrameCount);
             if (start < 0 || end <= start || end > candidate.FrameCount)
                 throw new WorkspaceStoreException("The preview frame range must be inside the candidate take.");
+            if (original.Inserts?.Count > 0 && candidate.Id != original.TakeId && !linked)
+                throw new WorkspaceStoreException("Preview a different soundtrack only after removing its picture inserts.");
             // The loaded document is private to this export. Neighbours retain their saved take and trim.
             cut.Clips[replacement.Clip] = original with
             {
@@ -186,14 +193,8 @@ public sealed class CutExporter(ProjectFiles files, ICutStore cuts, IShotStore s
         var inputs = Path.Combine(exportDirectory, "inputs");
         Directory.CreateDirectory(inputs);
         var captured = new Dictionary<Guid, string>();
-        var segments = new List<CutExportSegment>(clips.Count);
-        foreach (var (clip, index) in clips)
+        async Task<string> CaptureTake(ShotTake take)
         {
-            ct.ThrowIfCancellationRequested();
-            var take = document.Takes.SingleOrDefault(t => t.Id == clip.TakeId)
-                ?? throw new WorkspaceStoreException("The cut contains an unavailable take. Restore it or remove its clip before exporting.");
-            if (!document.Shots.Any(s => s.Id == take.ShotId) || take.FrameCount != clip.FrameCount || take.Fps != clip.Fps)
-                throw new WorkspaceStoreException("A take no longer matches the cut. Refresh its available takes before exporting.");
             if (!captured.TryGetValue(take.Id, out var target))
             {
                 // Store validation uses the take ID as its directory identity. Do not
@@ -216,9 +217,31 @@ public sealed class CutExporter(ProjectFiles files, ICutStore cuts, IShotStore s
                 }
                 captured.Add(take.Id, target);
             }
+            return target;
+        }
+        var segments = new List<CutExportSegment>(clips.Count);
+        foreach (var (clip, index) in clips)
+        {
+            ct.ThrowIfCancellationRequested();
+            var take = document.Takes.SingleOrDefault(t => t.Id == clip.TakeId)
+                ?? throw new WorkspaceStoreException("The cut contains an unavailable take. Restore it or remove its clip before exporting.");
+            if (!document.Shots.Any(s => s.Id == take.ShotId) || take.FrameCount != clip.FrameCount || take.Fps != clip.Fps)
+                throw new WorkspaceStoreException("A take no longer matches the cut. Refresh its available takes before exporting.");
+            var target = await CaptureTake(take);
+            List<CutPicture> pictures = [];
+            if (clip.Inserts?.Count > 0)
+            {
+                foreach (var part in clip.Pictures())
+                {
+                    var visible = document.Takes.SingleOrDefault(t => t.Id == part.TakeId);
+                    if (visible == null || visible.Fps != clip.Fps || visible.FrameCount < part.End)
+                        throw new WorkspaceStoreException("An inserted picture is unavailable. Restore its take or edit the insert before exporting.");
+                    pictures.Add(new(await CaptureTake(visible),part.Start,part.End));
+                }
+            }
             segments.Add(new(target, clip.StartFrame, clip.EndFrameExclusive, clip.Fps)
             {
-                Dialogue = take.Snapshot.Shot.Dialogue, ClipNumber = index + 1
+                Dialogue = take.Snapshot.Shot.Dialogue, ClipNumber = index + 1, Pictures = pictures
             });
         }
         return (segments, range);

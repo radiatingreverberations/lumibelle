@@ -1,3 +1,4 @@
+import { pictureAt } from './cut-time.js';
 import { duration, totalTime, atTime, trimEdge } from './cut-time.js';
 
 export function attach(root, project, callbacks) {
@@ -12,7 +13,7 @@ export function attach(root, project, callbacks) {
     let currentTime = 0, playingId = null, gesture = null, pending = false, disposed = false, paintId = 0, edgeScrollId = 0;
     const nodes = new Map();
     const on = (el, name, fn) => el.addEventListener(name, fn, { signal: events.signal });
-    const frameUrl = (c, frame) => `/media/projects/${project}/takes/${c.takeId}/frames/${frame}`;
+    const frameUrl = (c, frame) => { const p = pictureAt(c, frame); return `/media/projects/${project}/takes/${p.takeId}/frames/${p.frame}`; };
     const minScale = () => Math.max(.0001, (scroll.clientWidth - 24) / Math.max(.001, totalTime(clips)));
     const secondsX = x => Math.max(0, (x - canvas.getBoundingClientRect().left - 12) / scale);
     const selectedClip = () => clips.find(c => c.id === selected);
@@ -102,7 +103,7 @@ export function attach(root, project, callbacks) {
         position(currentTime, playingId, false);
     }
     function thumbnails(container, c, count, start, end) {
-        const key = `${c.takeId}/${start}/${end}/${count}`;
+        const key = `${c.takeId}/${start}/${end}/${count}/${JSON.stringify(c.inserts)}`;
         if (container.dataset.key === key) return;
         container.dataset.key = key; container.replaceChildren();
         for (let i = 0; i < count; i++) {
